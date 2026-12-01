@@ -65,6 +65,7 @@ const ERR = {
   tope_diario: 'Has llegado al tope de 250 XP de hoy. Mañana más.',
   ambito_invalido: 'Ese ámbito ya no existe. Recarga la app.',
   habito_no_hoy: 'Ese hábito no toca hoy.',
+  sin_dispositivos: 'Este dispositivo no está suscrito. Activa el recordatorio primero.',
   demasiados_ambitos: 'Puedes tener como mucho 12 ámbitos.',
   demasiados_habitos: 'Máximo 8 hábitos activos. Archiva alguno antes de crear otro.',
   demasiadas_misiones: 'Tienes 15 misiones activas. Completa o descarta alguna antes.',
@@ -306,6 +307,10 @@ function remoteApi() {
     removePunishment: id => rest('/punishments?id=eq.' + id, { method: 'DELETE' }),
     spin: league => rpc('spin_punishment', { p_league: league }),
     kudos: entry => rpc('give_kudos', { p_entry: entry }),
+    pushKey: () => call('/functions/v1/avisos', { method: 'POST', body: { action: 'clave' } }),
+    pushTest: () => call('/functions/v1/avisos', { method: 'POST', body: { action: 'probar' } }),
+    savePush: (endpoint, p256dh, auth) => rpc('save_push', { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth }),
+    setReminder: (on, hour) => rpc('set_reminder', { p_on: on, p_hour: hour }),
     deleteAccount: async () => { await rpc('delete_account'); save(null); }
   };
 }
@@ -535,6 +540,10 @@ function demoApi() {
       D.kudos.push({ entry, from: ME }); save(); return true;
     },
     async deleteAccount() { store.del(KEYD); D = null; },
+    pushKey() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
+    pushTest() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
+    savePush() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
+    async setReminder(on, hour) { await wait(); Object.assign(D.profile, { remind: on, remind_hour: hour }); save(); return D.profile; },
     async signOut() { /* en demo no hay sesión */ },
     // Datos de ejemplo para ver la app funcionando de inmediato
     seed(name) {
@@ -1235,6 +1244,8 @@ function viewTu() {
       h('div', null, h('label', { for: 'set-goal' }, 'Mínimo diario para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
       btn('Guardar', null, { type: 'submit', busy: ui.busy.set }))));
 
+  out.push(reminderCard());
+
   // Instalar
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
   if (ui.installEvt || ios) out.push(h('section', { class: 'card' }, h('div', { class: 'card-name' }, 'Instalar en el móvil'),
@@ -1251,6 +1262,100 @@ function viewTu() {
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
       : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y el ámbito de tus registros.')));
   return out;
+}
+
+
+// ─── Recordatorio diario ─────────────────────────────────────────────────────
+const b64u = str => { const p = '='.repeat((4 - str.length % 4) % 4); const raw = atob((str + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, c => c.charCodeAt(0)); };
+function reminderCard() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const iosBrowser = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+  const on = !!S.me.remind;
+  const hour = S.me.remind_hour || 21;
+  const sel = h('select', { id: 'rm-hour', onchange: e => { const v = Number(e.target.value); if (on) act('rm', () => api.setReminder(true, v), { ok: 'Te avisaré a las ' + v + ':00' }).catch(() => {}); else { S.me.remind_hour = v; } } },
+    Array.from({ length: 18 }, (_, i) => i + 6).map(v => h('option', { value: v, selected: v === hour ? 'selected' : null }, String(v).padStart(2, '0') + ':00')));
+  let body;
+  if (DEMO) body = h('p', { class: 'small muted' }, 'En la demo no hay notificaciones: necesitan la app conectada.');
+  else if (iosBrowser) body = h('p', { class: 'small muted' }, 'En iPhone primero instala la app: en Safari, Compartir → «Añadir a pantalla de inicio». Ábrela desde el icono y activa aquí el aviso.');
+  else if (!supported) body = h('p', { class: 'small muted' }, 'Este navegador no admite notificaciones.');
+  else if (Notification.permission === 'denied') body = h('p', { class: 'small muted' }, 'Has bloqueado las notificaciones de esta web. Actívalas en los ajustes del navegador y vuelve aquí.');
+  else body = [
+    h('div', { class: 'two' }, field('Hora del aviso', sel, 'rm-hour'),
+      h('div', { class: 'field' }, h('span', { class: 'label' }, 'Estado'), h('span', { class: 'chip ' + (on ? 'good' : ''), style: 'min-height:46px;justify-content:center' }, on ? 'Activado' : 'Desactivado'))),
+    h('div', { class: 'actions' }, on
+      ? [btn('Enviar prueba', () => act('rmt', () => api.pushTest(), { reload: false, ok: r => r.sent ? 'Enviada. Debería llegarte en unos segundos.' : 'No se ha podido entregar.' }).catch(() => {}), { cls: 'ghost sm', busy: ui.busy.rmt }),
+         btn('Desactivar', () => act('rm', () => api.setReminder(false, hour), { ok: 'Recordatorio desactivado' }).catch(() => {}), { cls: 'line sm', busy: ui.busy.rm })]
+      : btn('Activar recordatorio', () => enableReminder(Number(sel.value)), { ico: 'reloj', busy: ui.busy.rm }))];
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-name' }, 'Recordatorio diario'),
+    h('p', { class: 'small muted' }, 'Una notificación a la hora que elijas, solo si ese día aún no has llegado a tu mínimo. Si ya has sumado el 1%, no te molesta.'),
+    body);
+}
+function enableReminder(hour) {
+  return act('rm', async () => {
+    // El permiso se pide dentro del toque, antes de cualquier espera
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new AppError('Sin permiso para notificaciones. Puedes darlo en los ajustes del navegador.');
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    const { key } = await api.pushKey();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    const j = sub.toJSON();
+    await api.savePush(j.endpoint, j.keys.p256dh, j.keys.auth);
+    await api.setReminder(true, hour);
+  }, { ok: 'Listo: te avisaré a las ' + hour + ':00 si no has llegado al mínimo' }).catch(() => {});
+}
+
+// ─── Curvas del año (pantalla de acceso) ─────────────────────────────────────
+// 1,01^n frente a 0,99^n. Se dibujan al cargar y el deslizador recorre los 365 días.
+function yearCurves() {
+  const W = 320, H = 150, MAX = 40;
+  const up = n => Math.pow(1.01, n), down = n => Math.pow(0.99, n);
+  const x = n => n / 365 * W, y = v => H - v / MAX * H;
+  const path = f => { let d = ''; for (let n = 0; n <= 365; n += 5) d += (n ? 'L' : 'M') + x(n).toFixed(1) + ' ' + y(f(n)).toFixed(1); return d + 'L' + W + ' ' + y(f(365)).toFixed(1); };
+  const ns = { 'vector-effect': 'non-scaling-stroke' };
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+    [10, 20, 30].map(v => s('line', { class: 'cv-grid', x1: 0, x2: W, y1: y(v), y2: y(v), ...ns })),
+    s('line', { class: 'cv-base', x1: 0, x2: W, y1: y(1), y2: y(1), ...ns }),
+    s('path', { class: 'cv-area', d: path(up) + `L${W} ${H}L0 ${H}Z` }),
+    // Sin non-scaling-stroke: con él, Chrome ignora pathLength y la animación del trazo no se ve
+    s('path', { class: 'cv-down', d: path(down), pathLength: 1 }),
+    s('path', { class: 'cv-up', d: path(up), pathLength: 1 }));
+  const mark = h('span', { class: 'cv-mark' });
+  const dotUp = h('span', { class: 'cv-dot' }), dotDown = h('span', { class: 'cv-dot dn' });
+  const big = h('span', { class: 'num' }), small = h('span', { class: 'num' }), day = h('span');
+  const fmt = v => { const p = (v - 1) * 100; return (p < 0 ? '−' : '+') + (Math.abs(p) >= 100 ? nf0.format(Math.abs(p)) : nf1.format(Math.abs(p))) + '%'; };
+  const range = h('input', { type: 'range', id: 'cv-day', min: 0, max: 365, step: 1, 'aria-label': 'Día del año' });
+  const set = n => {
+    n = Math.round(n); ui.curveDay = n; range.value = n;
+    day.textContent = n === 0 ? 'Hoy' : n === 365 ? 'Día 365' : 'Día ' + n;
+    big.textContent = fmt(up(n)); small.textContent = fmt(down(n));
+    const px = x(n) / W * 100;
+    mark.style.left = px + '%';
+    dotUp.style.cssText = `left:${px}%;top:${y(up(n)) / H * 100}%`;
+    dotDown.style.cssText = `left:${px}%;top:${y(down(n)) / H * 100}%`;
+  };
+  range.addEventListener('input', e => { ui.curvePlayed = true; set(Number(e.target.value)); });
+  set(ui.curveDay ?? (ui.curvePlayed ? 365 : 0));
+  // Recorrido automático la primera vez: de hoy al día 365
+  if (!ui.curvePlayed) {
+    ui.curvePlayed = true;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) set(365);
+    else {
+      const t0 = performance.now() + 500, dur = 2400;
+      const step = now => { const p = clamp((now - t0) / dur, 0, 1); set(365 * (1 - Math.pow(1 - p, 3))); if (p < 1 && range.isConnected && ui.curveDay !== null) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    }
+  }
+  return h('section', { class: 'hero curves', 'aria-label': 'Un año mejorando un 1% al día frente a empeorando un 1%' },
+    h('div', { class: 'hero-top' }, h('span', { class: 'mono-label' }, 'Un año al 1%'), h('span', { class: 'mono-label' }, day)),
+    h('div', { class: 'cv-read' },
+      h('div', null, h('div', { class: 'cv-big' }, big), h('div', { class: 'cv-cap' }, 'si mejoras un 1% cada día')),
+      h('div', { class: 'cv-right' }, h('span', { class: 'cv-small' }, small), h('span', { class: 'cv-cap' }, ' si empeoras un 1%'))),
+    h('div', { class: 'cv-chart' }, svg, mark, dotUp, dotDown),
+    range,
+    h('div', { class: 'chart-legend' }, h('span', null, 'Hoy'), h('span', null, 'Arrastra para ver cada día'), h('span', null, '1 año')));
 }
 
 // ─── Acceso y bienvenida ─────────────────────────────────────────────────────
@@ -1275,10 +1380,13 @@ function viewAuth() {
     finally { ui.busy.auth = false; }
     render();
   };
-  return [h('div', { class: 'auth' },
-    h('div', null,
+  return [h('div', { class: 'auth split' },
+    h('div', { class: 'auth-left' },
       h('div', { class: 'auth-mark', 'aria-label': '3678 por ciento' }, '3678', h('span', null, '%')),
-      h('p', { class: 'formula' }, '1,01', h('sup', null, '365'), ' = 37,78', h('br'), 'Un 1% mejor cada día son ', h('b', null, '+3678% en un año'), '.', h('br'), 'Un 1% peor, te deja en el 3%.')),
+      h('p', { class: 'auth-lead' }, 'Hábitos, misiones con IA y una liga mensual con tus amigos. Cada día que cumples, tu índice sube un 1%.'),
+      yearCurves()),
+    h('div', { class: 'auth-right' },
+    h('h1', { class: 'auth-title' }, mode === 'up' ? 'Empieza tu año' : mode === 'reset' ? 'Recupera tu cuenta' : 'Vuelve a tu curva'),
     h('form', { class: 'fields', onsubmit: submit },
       mode !== 'reset' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Modo' },
         h('button', { type: 'button', 'aria-pressed': mode === 'in' ? 'true' : 'false', onclick: () => { ui.authMode = 'in'; ui.authErr = ''; ui.authMsg = ''; render(); } }, 'Entrar'),
@@ -1288,7 +1396,8 @@ function viewAuth() {
       ui.authErr ? h('div', { class: 'err', role: 'alert' }, ui.authErr) : null,
       ui.authMsg ? h('div', { class: 'notice good', role: 'status' }, ui.authMsg) : null,
       btn(mode === 'in' ? 'Entrar' : mode === 'up' ? 'Crear cuenta' : 'Enviar enlace', null, { type: 'submit', cls: 'block', busy: ui.busy.auth }),
-      h('button', { type: 'button', class: 'link', onclick: () => { ui.authMode = mode === 'reset' ? 'in' : 'reset'; ui.authErr = ''; ui.authMsg = ''; render(); } }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')))];
+      h('button', { type: 'button', class: 'link', onclick: () => { ui.authMode = mode === 'reset' ? 'in' : 'reset'; ui.authErr = ''; ui.authMsg = ''; render(); } }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')),
+    h('p', { class: 'trust' }, 'Gratis · sin anuncios · tus datos en la UE (Irlanda)')))];
 }
 
 function viewOnboarding() {
@@ -1574,6 +1683,7 @@ function render() {
   const main = document.getElementById('main');
   const top = document.getElementById('top'), nav = document.getElementById('nav');
   const signedIn = api.hasSession();
+  document.body.classList.toggle('signed-out', !signedIn);
   const ready = signedIn && S.loaded && S.me && S.areas.length;
   top.hidden = !ready; nav.hidden = !ready;
   document.getElementById('banner').replaceChildren(ready && DEMO ? h('div', { class: 'banner' }, h('b', null, 'Modo demo.'), ' Los datos se guardan solo en este navegador y la IA está simulada.') : '');
@@ -1646,6 +1756,6 @@ if (!DEMO && location.hash.includes('error_description')) {
 }
 ui.tab = store.get('p3678_tab', 'hoy');
 if (!TABS.some(t => t[0] === ui.tab)) ui.tab = 'hoy';
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 boot();
 })();

@@ -21,3 +21,7 @@ enabled = false
 # Solo lo necesario para desplegar la función. La sesión del usuario se comprueba también dentro.
 [functions.ia]
 verify_jwt = true
+
+# El reloj (pg_cron) no tiene sesión: la función comprueba su propio secreto
+[functions.avisos]
+verify_jwt = false

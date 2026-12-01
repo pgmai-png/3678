@@ -2,7 +2,7 @@
 // Caché del shell con estrategia network-first: con red siempre se sirve lo último;
 // sin red (o si tarda más de 4 s y hay copia exacta), la copia guardada.
 // Solo intercepta GET del propio sitio dentro de su ámbito. Supabase y las fuentes van directas.
-const CACHE = 'p3678-shell-v1';
+const CACHE = 'p3678-shell-v2';
 const SCOPE = self.registration.scope;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -38,3 +38,27 @@ function networkFirst(req) {
     });
   });
 }
+
+// ─── Recordatorio diario (push) ───────────────────────────────────────────────
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || '3678%', {
+    body: d.body || 'Hoy aún puedes sumar tu 1%.',
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    tag: d.tag || '3678',
+    renotify: true,
+    data: { url: d.url || SCOPE }
+  }));
+});
+
+// Al tocar el aviso: si la app ya está abierta se enfoca; si no, se abre
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || SCOPE;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const c of list) if (c.url.startsWith(SCOPE) && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
+});

@@ -41,7 +41,9 @@ y de *Nexus* (hábitos de un toque, liga mensual con distancia al rival, rachas,
 | `styles.css` | Sistema visual (claro y oscuro) |
 | `sw.js`, `manifest.json`, `icon*` | Instalable y con caché offline (network-first) |
 | `supabase/migrations/001_esquema.sql` | Tablas, RLS y funciones de juego. El navegador nunca escribe XP |
-| `supabase/migrations/002_endurecer.sql`, `003_realismo.sql` | Ajustes de seguridad; días por hábito e historial del mínimo |
+| `supabase/migrations/002_endurecer.sql`, `003_realismo.sql`, `004_recordatorio.sql` | Seguridad; días por hábito e historial del mínimo; suscripciones push, secretos internos y reloj pg_cron |
+| `supabase/functions/avisos/index.ts` | Recordatorio diario por push. Genera y guarda sus claves VAPID en la BD; la llama pg_cron cada hora |
+| `.github/workflows/keepalive.yml` | Ping cada 3 días para que Supabase gratuito no pause el proyecto |
 | `supabase/functions/ia/index.ts` | Edge Function: puntuar registros, generar misiones, informe semanal. Descubre los modelos de cada proveedor y salta al siguiente si uno falla o se queda sin cuota |
 
 ## Desarrollo local
@@ -76,10 +78,20 @@ Abrir http://localhost:8678 → arranca en modo demo (botón «Cargar un ejemplo
 ```bash
 supabase db query --linked -f supabase/tests/test_001.sql   # espera ERROR «TEST_OK …»
 supabase db query --linked -f supabase/tests/test_003.sql
+supabase db query --linked -f supabase/tests/test_004.sql
 ```
 Se deshacen solas: no dejan datos.
 
+## Recordatorio diario
+
+Cada persona lo activa en *Tú → Recordatorio diario* y elige la hora. pg_cron llama a `avisos` cada hora en punto;
+solo avisa si ese día aún no ha llegado a su mínimo. En iPhone hace falta instalar la app en la pantalla de inicio
+(iOS 16.4 o posterior). Las claves VAPID y el secreto del reloj se generan y viven en `app_secrets` (sin acceso
+para el navegador).
+
+> GitHub desactiva los workflows programados de un repo público tras 60 días sin actividad. Si eso pasa, el ping
+> se reactiva desde la pestaña *Actions*. Mientras la app se use a diario, Supabase no se pausa de todos modos.
+
 ## Pendiente / ideas
 
-- Recordatorio diario por push (como `daily-reminder` de Nexus).
-- Ping de keepalive (GitHub Actions) para que Supabase gratuito no pause el proyecto tras 7 días sin uso.
+- Aviso push cuando un rival te adelanta (hoy el aviso es dentro de la app).

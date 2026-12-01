@@ -1,0 +1,25 @@
+# Supabase (plan gratuito) pausa el proyecto tras 7 días sin actividad.
+# Cada 3 días hace una consulta mínima a la API para mantenerlo despierto.
+# La clave que usa es la pública (anon) de config.js: no hace falta ningún secreto.
+name: Supabase keepalive
+
+on:
+  schedule:
+    - cron: "23 7 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Consulta mínima a Supabase
+        run: |
+          URL=$(grep -oE "supabaseUrl: '[^']+'" config.js | cut -d"'" -f2)
+          KEY=$(grep -oE "supabaseKey: '[^']+'" config.js | cut -d"'" -f2)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$URL/rest/v1/leagues?select=id&limit=1")
+          echo "Supabase respondió HTTP $code"
+          test "$code" = "200"

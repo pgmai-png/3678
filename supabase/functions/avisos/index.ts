@@ -1,0 +1,125 @@
+// 3678% · Edge Function «avisos»
+// - action "clave":  devuelve la clave pública VAPID (la crea la primera vez y la guarda en app_secrets).
+// - action "probar": envía un aviso de prueba a los dispositivos de quien llama (necesita sesión).
+// - action "cron":   la llama pg_cron cada hora con la cabecera x-cron-secret. Avisa a quien tiene el
+//                    recordatorio a esta hora (Madrid) y aún no ha llegado a su mínimo de hoy.
+// Ninguna clave sale de la BD salvo la pública. verify_jwt = false porque el reloj no tiene sesión:
+// cada acción comprueba su propio permiso.
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const SITE = "https://pgmai-png.github.io/3678/";
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+const URL_ = Deno.env.get("SUPABASE_URL")!;
+const admin = createClient(URL_, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+
+async function secret(name: string): Promise<string | null> {
+  const { data } = await admin.from("app_secrets").select("value").eq("name", name).maybeSingle();
+  return data?.value ?? null;
+}
+
+// Claves VAPID: se generan una sola vez. Si dos llamadas coinciden, gana la primera que se guarda.
+let vapid: { pub: string; priv: string } | null = null;
+async function getVapid() {
+  if (vapid) return vapid;
+  let pub = await secret("vapid_public"), priv = await secret("vapid_private");
+  if (!pub || !priv) {
+    const k = webpush.generateVAPIDKeys();
+    await admin.from("app_secrets").upsert([{ name: "vapid_public", value: k.publicKey }, { name: "vapid_private", value: k.privateKey }],
+      { onConflict: "name", ignoreDuplicates: true });
+    pub = await secret("vapid_public"); priv = await secret("vapid_private");
+  }
+  if (!pub || !priv) throw new Error("sin_claves");
+  webpush.setVapidDetails(SITE, pub, priv);
+  vapid = { pub, priv };
+  return vapid;
+}
+
+type Sub = { endpoint: string; p256dh: string; auth: string };
+async function send(subs: Sub[], payload: Record<string, unknown>) {
+  await getVapid();
+  let sent = 0;
+  const gone: string[] = [];
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify(payload), { TTL: 3 * 3600, urgency: "normal" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      // 404/410: el navegador ha retirado la suscripción → se borra
+      if (code === 404 || code === 410) gone.push(s.endpoint);
+      else console.warn("[avisos] fallo de envío", code, (e as Error).message);
+    }
+  }));
+  if (gone.length) await admin.from("push_subs").delete().in("endpoint", gone);
+  return { sent, removed: gone.length };
+}
+
+const madrid = () => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return Number(p.hour);
+};
+
+async function cron() {
+  const hour = madrid();
+  const { data, error } = await admin.rpc("reminder_targets", { p_hour: hour });
+  if (error) throw error;
+  const left = 24 - hour;
+  const byUser = new Map<string, { subs: Sub[]; goal: number; xp: number }>();
+  for (const r of data ?? []) {
+    const u = byUser.get(r.user_id) ?? { subs: [], goal: r.goal, xp: r.xp };
+    u.subs.push({ endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth });
+    byUser.set(r.user_id, u);
+  }
+  let sent = 0, removed = 0;
+  for (const u of byUser.values()) {
+    const missing = u.goal - u.xp;
+    const body = u.xp === 0
+      ? `Hoy aún no has sumado nada. Con ${u.goal} XP tu índice sube un 1%.`
+      : `Te faltan ${missing} XP para sumar el 1% de hoy.`;
+    const r = await send(u.subs, { title: `3678% · quedan ${left} h`, body, url: SITE, tag: "recordatorio" });
+    sent += r.sent; removed += r.removed;
+  }
+  return { hour, users: byUser.size, sent, removed };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "metodo" }, 405);
+  try {
+    const body = await req.json().catch(() => ({}));
+    const action = String(body.action ?? "");
+
+    if (action === "clave") return json({ key: (await getVapid()).pub });
+
+    if (action === "cron") {
+      const expected = await secret("cron");
+      if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "no_permitido" }, 403);
+      return json(await cron());
+    }
+
+    if (action === "probar") {
+      const auth = req.headers.get("Authorization") ?? "";
+      const asUser = createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+      const { data: { user } } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+      if (!user) return json({ error: "sin_sesion" }, 401);
+      const { data: subs } = await admin.from("push_subs").select("endpoint,p256dh,auth").eq("user_id", user.id);
+      if (!subs?.length) return json({ error: "sin_dispositivos" }, 400);
+      return json(await send(subs, { title: "3678% · prueba", body: "Así te llegará el recordatorio diario.", url: SITE, tag: "prueba" }));
+    }
+
+    return json({ error: "accion" }, 400);
+  } catch (e) {
+    console.error(e);
+    return json({ error: "interno" }, 500);
+  }
+});
