@@ -1,0 +1,1448 @@
+/* 3678% · cliente
+   - api: remoteApi() habla con Supabase (REST + RPC + Edge Function «ia»); demoApi() imita
+     las mismas reglas en este navegador cuando config.js está vacío.
+   - El índice, las rachas y los comodines se calculan aquí a partir de la XP diaria que da el
+     servidor; la XP solo la escribe el servidor. */
+'use strict';
+(() => {
+
+// ─── Constantes ──────────────────────────────────────────────────────────────
+const CFG = window.APP_CONFIG || {};
+const DEMO = !(CFG.supabaseUrl && CFG.supabaseKey);
+const DAY_CAP = 250;
+const PALETTE = ['#3A47F5', '#EF5B3B', '#12A17C', '#D99A0B', '#8B5CF6', '#E0457B', '#0E9AB0', '#6F9A1A'];
+const RANKS = ['Novato', 'Aprendiz', 'Constante', 'Disciplinado', 'Veterano', 'Experto', 'Maestro', 'Leyenda', 'Compuesto'];
+const P = {
+  libro: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
+  pesa: 'M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11',
+  moneda: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM14.6 9.6c-.5-1-1.5-1.6-2.6-1.6-1.4 0-2.5.8-2.5 2s1.1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2.1-.6-2.6-1.6M12 6.5V8M12 16v1.5',
+  maletin: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
+  bombilla: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  gente: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.8c1.8.7 3 2.5 3 5.2',
+  codigo: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+  pluma: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
+  hoja: 'M5 19C5 11 10 5 20 5c0 10-6 15-14 15M5 19l7-7',
+  corazon: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+  carrera: 'M13.5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 21l3-6 3 2v4.5M6.5 12l3.5-3 4 1 2 3h3M11 15l-1-5',
+  diana: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
+  nota: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  // interfaz
+  hoy: 'M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z',
+  bandera: 'M5 21V4M5 4h12l-2.5 4.5L17 13H5',
+  trofeo: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 21h8M9 18h6',
+  radar: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 8l4 2.3v4.4L12 17l-4-2.3v-4.4z',
+  yo: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5',
+  mas: 'M12 5v14M5 12h14',
+  puntos: 'M5 12h.01M12 12h.01M19 12h.01',
+  check: 'M5 12.5l4.5 4.5L19 7',
+  chispa: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z',
+  llama: 'M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3-.5-3 0-6 1-8.5z',
+  copo: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9',
+  pulgar: 'M7 11v9H4v-9zM7 11l4-8c1.5 0 2.5 1 2.5 2.5V9h5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.3 20H7',
+  cerrar: 'M6 6l12 12M18 6L6 18',
+  compartir: 'M4 12v7h16v-7M12 3v12M7 8l5-5 5 5',
+  copiar: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  editar: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  sube: 'M4 17l6-6 4 4 7-8M15 7h6v6'
+};
+const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Reto' };
+const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
+const TEMPLATES = [
+  { name: 'Estudios', icon: 'libro', color: 0, habits: [['Estudiar 1 hora', 20]], kw: ['estudi', 'clase', 'examen', 'apuntes', 'mates', 'temario', 'curso', 'ejercicios', 'repas'] },
+  { name: 'Cuerpo', icon: 'pesa', color: 1, habits: [['Entrenar o caminar 30 min', 20]], kw: ['gym', 'gimnasio', 'corr', 'entren', 'pesas', 'andar', 'camin', 'yoga', 'km', 'flexiones', 'nad', 'bici', 'pádel', 'padel', 'fútbol'] },
+  { name: 'Dinero', icon: 'moneda', color: 3, habits: [['Apuntar los gastos del día', 5]], kw: ['ahorr', 'gasto', 'invert', 'dinero', 'presupuesto', '€', 'euro', 'factura', 'bolsa'] },
+  { name: 'Trabajo', icon: 'maletin', color: 6, habits: [['Bloque de trabajo profundo', 25]], kw: ['trabaj', 'cliente', 'reunión', 'reunion', 'tarea', 'email', 'oficina', 'informe'] },
+  { name: 'Mente', icon: 'bombilla', color: 4, habits: [['Meditar 10 minutos', 10]], kw: ['medit', 'respir', 'diario', 'terapia', 'dorm', 'descans', 'leí', 'leer', 'libro', 'lectura'] },
+  { name: 'Relaciones', icon: 'gente', color: 5, habits: [['Hablar con alguien importante', 10]], kw: ['amig', 'familia', 'madre', 'padre', 'abuel', 'pareja', 'llam', 'qued', 'cena', 'herman'] },
+  { name: 'Proyecto propio', icon: 'codigo', color: 2, habits: [['Avanzar en el proyecto', 20]], kw: ['program', 'código', 'codigo', 'app', 'web', 'proyecto', 'negocio', 'agencia', 'diseñ', 'cliente'] },
+  { name: 'Creatividad', icon: 'pluma', color: 7, habits: [['Crear algo 20 minutos', 15]], kw: ['escrib', 'dibuj', 'músic', 'music', 'guitarra', 'piano', 'foto', 'vídeo', 'video', 'pint'] }
+];
+const ERR = {
+  tope_diario: 'Has llegado al tope de 250 XP de hoy. Mañana más.',
+  ambito_invalido: 'Ese ámbito ya no existe. Recarga la app.',
+  demasiados_ambitos: 'Puedes tener como mucho 12 ámbitos.',
+  demasiados_habitos: 'Máximo 8 hábitos activos. Archiva alguno antes de crear otro.',
+  demasiadas_misiones: 'Tienes 15 misiones activas. Completa o descarta alguna antes.',
+  mision_caducada: 'Esa misión ya ha caducado.',
+  mision_invalida: 'Esa misión ya no está activa.',
+  habito_invalido: 'Ese hábito ya no está activo.',
+  texto_corto: 'Escribe un poco más sobre lo que has hecho.',
+  no_borrable: 'Solo puedes borrar registros de hoy.',
+  codigo_invalido: 'No hay ninguna liga con ese código.',
+  liga_llena: 'Esa liga ya tiene 8 personas.',
+  demasiadas_ligas: 'Puedes estar como mucho en 5 ligas.',
+  sin_mes_previo: 'La ruleta se abre cuando la liga ha jugado un mes completo con al menos 2 personas.',
+  sin_castigos: 'Añade al menos un castigo a la ruleta.',
+  limite_diario_ia: 'Has usado la IA 25 veces hoy. Registra sin IA hasta mañana.',
+  ia_sin_cuota: 'La IA gratuita está saturada ahora mismo. Prueba en un rato o registra sin IA.',
+  ia_sin_configurar: 'La IA no está configurada en el servidor. Registra sin IA.',
+  ia_error: 'La IA no ha respondido bien. Inténtalo otra vez.',
+  ia_formato: 'La IA no ha respondido bien. Inténtalo otra vez.',
+  sin_ambitos: 'Crea primero un ámbito.',
+  nombre_usado: 'Ese nombre ya está cogido. Prueba otro.',
+  red: 'Sin conexión. Revisa la red e inténtalo de nuevo.',
+  sesion: 'Tu sesión ha caducado. Entra otra vez.'
+};
+
+// ─── Utilidades ──────────────────────────────────────────────────────────────
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k === 'vars') for (const [n, val] of Object.entries(v)) el.style.setProperty(n, val);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  append(el, kids);
+  return el;
+}
+function append(el, kids) {
+  for (const c of kids.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+}
+const NS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
+  append(el, kids);
+  return el;
+}
+const icon = (name, cls) => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: cls }, s('path', { d: P[name] || P.diana }));
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+const color = i => PALETTE[((i | 0) % 8 + 8) % 8];
+const initial = name => (String(name || '?').trim()[0] || '?').toUpperCase();
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* idem */ } }
+};
+
+// Fechas: el día de juego es el de Madrid, igual que en el servidor
+const keyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' });
+const dk = (d = new Date()) => keyFmt.format(d);
+const addDays = (k, n) => { const d = new Date(k + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const diffDays = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
+const monthOf = k => k.slice(0, 7);
+const prevMonth = m => { let [y, mo] = m.split('-').map(Number); mo -= 1; if (!mo) { mo = 12; y -= 1; } return y + '-' + String(mo).padStart(2, '0'); };
+const daysLeftInMonth = () => { const t = dk(); const [y, m] = t.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return last - Number(t.slice(8)); };
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const monthName = m => MONTHS[Number(m.slice(5)) - 1];
+const dateLabel = k => { const t = dk(); if (k === t) return 'Hoy'; if (k === addDays(t, -1)) return 'Ayer'; const [, m, d] = k.split('-'); return Number(d) + ' ' + MONTHS[Number(m) - 1].slice(0, 3); };
+const timeLabel = iso => new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+const nf1 = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 });
+function pct(idx) {
+  const v = (idx - 1) * 100;
+  const a = Math.abs(v);
+  const txt = a >= 100 ? nf0.format(a) : nf1.format(a);
+  return (v < -0.05 ? '−' : '+') + txt;
+}
+
+// ─── API remota (Supabase) ───────────────────────────────────────────────────
+function friendly(raw, status) {
+  const m = String(raw || '');
+  for (const k of Object.keys(ERR)) if (m.includes(k)) return ERR[k];
+  if (/duplicate key.*username|profiles_username_key/.test(m)) return ERR.nombre_usado;
+  if (/Invalid login credentials/i.test(m)) return 'Email o contraseña incorrectos.';
+  if (/already registered|already been registered/i.test(m)) return 'Ya existe una cuenta con ese email. Entra con ella.';
+  if (/Password should be at least/i.test(m)) return 'La contraseña debe tener al menos 6 caracteres.';
+  if (/Email not confirmed/i.test(m)) return 'Confirma tu email con el enlace que te hemos enviado.';
+  if (/rate limit|too many/i.test(m) || status === 429) return 'Demasiados intentos seguidos. Espera un poco.';
+  if (/invalid.*email|Unable to validate email/i.test(m)) return 'Ese email no parece válido.';
+  if (/check constraint|violates/i.test(m)) return 'Algún dato no es válido. Revisa los campos.';
+  return 'Algo ha fallado (' + (m.slice(0, 80) || status) + '). Inténtalo de nuevo.';
+}
+class AppError extends Error {}
+
+function remoteApi() {
+  const URL = CFG.supabaseUrl.replace(/\/$/, '');
+  const KEY = CFG.supabaseKey;
+  let sess = store.get('p3678_s', null);
+  let refreshing = null;
+  const save = v => { sess = v; v ? store.set('p3678_s', v) : store.del('p3678_s'); };
+
+  async function call(path, { method = 'GET', body, auth = true, headers = {} } = {}) {
+    if (auth && sess && sess.expires_at && sess.expires_at * 1000 - Date.now() < 60000) await refresh();
+    const hd = { 'Content-Type': 'application/json', apikey: KEY, ...headers };
+    hd.Authorization = 'Bearer ' + (auth && sess ? sess.access_token : KEY);
+    let r, text;
+    try { r = await fetch(URL + path, { method, headers: hd, body: body ? JSON.stringify(body) : undefined }); text = await r.text(); }
+    catch { throw new AppError(ERR.red); }
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    if (r.status === 401 && auth && sess && !call.retrying) {
+      if (await refresh()) { call.retrying = true; try { return await call(path, { method, body, auth, headers }); } finally { call.retrying = false; } }
+      save(null); onSessionLost(); throw new AppError(ERR.sesion);
+    }
+    if (!r.ok) {
+      const msg = data && (data.error_description || data.msg || data.message || (data.error && data.error.message) || data.error);
+      throw new AppError(friendly(typeof msg === 'string' ? msg : JSON.stringify(data), r.status));
+    }
+    return data;
+  }
+  function refresh() {
+    if (!sess || !sess.refresh_token) return Promise.resolve(false);
+    return refreshing || (refreshing = (async () => {
+      try {
+        const r = await fetch(URL + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY }, body: JSON.stringify({ refresh_token: sess.refresh_token }) });
+        const d = await r.json();
+        if (d.access_token) { save(d); return true; }
+        return false;
+      } catch { return false; } finally { refreshing = null; }
+    })());
+  }
+  const rest = (p, o) => call('/rest/v1' + p, o);
+  const rpc = (name, args) => rest('/rpc/' + name, { method: 'POST', body: args || {} });
+  const me = () => sess && sess.user && sess.user.id;
+  const one = d => Array.isArray(d) ? d[0] : d;
+  const enc = encodeURIComponent;
+
+  return {
+    demo: false,
+    hasSession: () => !!(sess && sess.access_token),
+    userId: me,
+    async signIn(email, password) { save(await call('/auth/v1/token?grant_type=password', { method: 'POST', auth: false, body: { email, password } })); },
+    async signUp(email, password) {
+      const d = await call('/auth/v1/signup', { method: 'POST', auth: false, body: { email, password } });
+      if (d && d.access_token) { save(d); return 'ok'; }
+      return 'confirm';
+    },
+    async recover(email) { await call('/auth/v1/recover', { method: 'POST', auth: false, body: { email } }); },
+    async setPassword(password) { await call('/auth/v1/user', { method: 'PUT', body: { password } }); },
+    adoptRecovery(hash) {
+      const q = new URLSearchParams(hash.replace(/^#/, ''));
+      if (!q.get('access_token')) return false;
+      save({ access_token: q.get('access_token'), refresh_token: q.get('refresh_token'), expires_at: Number(q.get('expires_at')) || 0, user: null });
+      return q.get('type') || 'signup';
+    },
+    async ensureUser() { if (sess && !sess.user) { sess.user = await call('/auth/v1/user'); save(sess); } },
+    async signOut() { try { await call('/auth/v1/logout', { method: 'POST' }); } catch { /* da igual */ } save(null); },
+    async loadMe() {
+      await this.ensureUser();
+      const u = me();
+      const [prof, areas, habits, missions, entries, days, axp, an, leagues] = await Promise.all([
+        rest('/profiles?select=*&id=eq.' + u),
+        rest('/areas?select=*&order=position,created_at'),
+        rest('/habits?select=*&archived=is.false&order=created_at'),
+        rest('/missions?select=*&order=created_at.desc&limit=200'),
+        rest('/entries?select=*&order=created_at.desc&limit=200'),
+        rpc('my_days'),
+        rpc('my_area_xp'),
+        rest('/analyses?select=*&order=created_at.desc&limit=1'),
+        rest('/leagues?select=*&order=created_at')
+      ]);
+      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues };
+    },
+    createProfile: name => rpc('create_profile', { p_username: name }),
+    updateProfile: (name, c, goal) => rpc('update_profile', { p_username: name, p_color: c, p_day_goal: goal }),
+    async saveArea(a) {
+      const row = { name: a.name, icon: a.icon, color: a.color, goal: a.goal, context: a.context, position: a.position || 0 };
+      if (a.id) return one(await rest('/areas?id=eq.' + a.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
+      return one(await rest('/areas', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
+    },
+    deleteArea: id => rest('/areas?id=eq.' + id, { method: 'DELETE' }),
+    async saveHabit(x) {
+      const row = { area_id: x.area_id, title: x.title, xp: x.xp };
+      if (x.id) return one(await rest('/habits?id=eq.' + x.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
+      return one(await rest('/habits', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
+    },
+    archiveHabit: id => rest('/habits?id=eq.' + id, { method: 'PATCH', body: { archived: true } }),
+    toggleHabit: id => rpc('toggle_habit', { p_habit: id }),
+    manualEntry: (area, text, minutes) => rpc('add_manual_entry', { p_area: area, p_text: text, p_minutes: minutes }),
+    deleteEntry: id => rpc('delete_entry', { p_id: id }),
+    createMission: (area, kind, title) => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title }),
+    completeMission: id => rpc('complete_mission', { p_id: id }),
+    discardMission: id => rpc('discard_mission', { p_id: id }),
+    ia: (action, payload) => call('/functions/v1/ia', { method: 'POST', body: { action, ...payload } }),
+    createLeague: name => rpc('create_league', { p_name: name }),
+    joinLeague: code => rpc('join_league', { p_code: code }),
+    leaveLeague: id => rpc('leave_league', { p_league: id }),
+    async loadLeague(id) {
+      const period = prevMonth(monthOf(dk()));
+      const [board, days, feed, pun, spin] = await Promise.all([
+        rpc('league_board', { p_league: id }),
+        rpc('league_days', { p_league: id, p_from: addDays(dk(), -400) }),
+        rpc('league_feed', { p_league: id }),
+        rest('/punishments?select=*&league_id=eq.' + id + '&order=created_at'),
+        rest('/spins?select=*&league_id=eq.' + id + '&period=eq.' + enc(period))
+      ]);
+      return { board, days, feed, punishments: pun, spin: spin[0] || null };
+    },
+    addPunishment: (league, text) => rest('/punishments', { method: 'POST', body: { league_id: league, text, added_by: me() } }),
+    removePunishment: id => rest('/punishments?id=eq.' + id, { method: 'DELETE' }),
+    spin: league => rpc('spin_punishment', { p_league: league }),
+    kudos: entry => rpc('give_kudos', { p_entry: entry }),
+    deleteAccount: async () => { await rpc('delete_account'); save(null); }
+  };
+}
+
+// ─── API demo (mismas reglas, en este navegador) ─────────────────────────────
+function demoApi() {
+  const KEYD = 'p3678_demo';
+  let D = store.get(KEYD, null) || { profile: null, areas: [], habits: [], missions: [], entries: [], analyses: [], leagues: [], members: [], others: [], punishments: [], spins: [], kudos: [] };
+  const save = () => store.set(KEYD, D);
+  const fail = code => { throw new AppError(ERR[code] || code); };
+  const wait = (ms = 160) => new Promise(r => setTimeout(r, ms));
+  const today = () => dk();
+  const ME = 'yo';
+  const usedToday = () => D.entries.filter(e => e.day === today()).reduce((a, e) => a + e.xp, 0);
+  function award(area, kind, text, xp, fb = '', tip = '', habit = null, mission = null) {
+    if (!D.areas.some(a => a.id === area)) fail('ambito_invalido');
+    const v = Math.min(Math.max(xp | 0, 0), 100, DAY_CAP - usedToday());
+    if (v <= 0) fail('tope_diario');
+    const e = { id: uid(), user_id: ME, area_id: area, day: today(), kind, text: String(text).slice(0, 600), xp: v, feedback: fb, tip, habit_id: habit, mission_id: mission, created_at: new Date().toISOString() };
+    D.entries.push(e);
+    return e;
+  }
+  function addMission(area, kind, title, detail, xp, source) {
+    if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
+    const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
+    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
+    D.missions.push(m);
+    return m;
+  }
+  // IA simulada: busca palabras del ámbito y minutos en el texto. Sirve para probar el flujo, no para puntuar de verdad.
+  function fakeScore(text) {
+    const t = text.toLowerCase();
+    let min = 0;
+    for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(h\b|horas?|hora|min\b|minutos?|mins?)/g)) {
+      const n = parseFloat(m[1].replace(',', '.'));
+      min += /^h/.test(m[2]) ? n * 60 : n;
+    }
+    const hits = D.areas.filter(a => {
+      const tpl = TEMPLATES.find(x => x.name === a.name);
+      const words = [a.name.toLowerCase().slice(0, 6), ...(tpl ? tpl.kw : [])];
+      return words.some(w => t.includes(w));
+    });
+    return { hits, min };
+  }
+  return {
+    demo: true,
+    hasSession: () => true,
+    userId: () => ME,
+    async loadMe() {
+      await wait(250);
+      const days = {}; const axp = {};
+      for (const e of D.entries) {
+        days[e.day] = (days[e.day] || 0) + e.xp;
+        const a = axp[e.area_id] || (axp[e.area_id] = { area_id: e.area_id, xp: 0, xp7: 0 });
+        a.xp += e.xp; if (e.day >= addDays(today(), -6)) a.xp7 += e.xp;
+      }
+      const sorted = [...D.entries].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return {
+        profile: D.profile, areas: [...D.areas].sort((a, b) => a.position - b.position), habits: D.habits.filter(x => !x.archived),
+        missions: [...D.missions].sort((a, b) => b.created_at.localeCompare(a.created_at)), entries: sorted.slice(0, 200),
+        days: Object.entries(days).sort().map(([day, xp]) => ({ day, xp })), areaXp: Object.values(axp),
+        analysis: D.analyses[D.analyses.length - 1] || null, leagues: D.leagues
+      };
+    },
+    async createProfile(name) { await wait(); D.profile = { id: ME, username: name.trim(), color: 0, day_goal: 40, created_at: new Date().toISOString() }; save(); return D.profile; },
+    async updateProfile(name, c, goal) { await wait(); Object.assign(D.profile, { username: name.trim(), color: c, day_goal: goal }); save(); return D.profile; },
+    async saveArea(a) {
+      await wait();
+      if (a.id) { const x = D.areas.find(y => y.id === a.id); Object.assign(x, a); save(); return x; }
+      if (D.areas.length >= 12) fail('demasiados_ambitos');
+      const x = { ...a, id: uid(), user_id: ME, created_at: new Date().toISOString() };
+      D.areas.push(x); save(); return x;
+    },
+    async deleteArea(id) {
+      await wait();
+      D.areas = D.areas.filter(a => a.id !== id); D.habits = D.habits.filter(x => x.area_id !== id);
+      D.missions = D.missions.filter(m => m.area_id !== id); D.entries = D.entries.filter(e => e.area_id !== id); save();
+    },
+    async saveHabit(x) {
+      await wait();
+      if (x.id) { Object.assign(D.habits.find(y => y.id === x.id), x); save(); return; }
+      if (D.habits.filter(y => !y.archived).length >= 8) fail('demasiados_habitos');
+      D.habits.push({ ...x, id: uid(), archived: false, created_at: new Date().toISOString() }); save();
+    },
+    async archiveHabit(id) { await wait(); D.habits.find(y => y.id === id).archived = true; save(); },
+    async toggleHabit(id) {
+      await wait(90);
+      const hb = D.habits.find(y => y.id === id && !y.archived); if (!hb) fail('habito_invalido');
+      const e = D.entries.find(x => x.habit_id === id && x.day === today());
+      if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp }; }
+      const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
+      return { done: true, xp: n.xp };
+    },
+    async manualEntry(area, text, minutes) {
+      await wait();
+      if (String(text).trim().length < 3) fail('texto_corto');
+      const e = award(area, 'registro', text.trim(), Math.min(30, Math.max(5, Math.round(clamp(minutes, 5, 600) / 4)))); save(); return e;
+    },
+    async deleteEntry(id) {
+      await wait();
+      const e = D.entries.find(x => x.id === id && x.kind === 'registro' && x.day === today()); if (!e) fail('no_borrable');
+      D.entries = D.entries.filter(x => x !== e); save();
+    },
+    async createMission(area, kind, title) { await wait(); const m = addMission(area, kind, title, '', { diaria: 10, semanal: 30, reto: 60 }[kind], 'manual'); save(); return m; },
+    async completeMission(id) {
+      await wait();
+      const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'activa') fail('mision_invalida');
+      if (m.expires_on < today()) fail('mision_caducada');
+      const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
+      m.status = 'hecha'; m.done_at = new Date().toISOString(); save(); return { xp: e.xp };
+    },
+    async discardMission(id) { await wait(); const m = D.missions.find(x => x.id === id); if (m && m.status === 'activa') m.status = 'descartada'; save(); },
+    async ia(action, payload) {
+      await wait(900);
+      if (!D.areas.length) fail('sin_ambitos');
+      if (action === 'registro') {
+        const text = String(payload.text || '').trim();
+        if (text.length < 3) fail('texto_corto');
+        const { hits, min } = fakeScore(text);
+        if (!hits.length) return { items: [], nota: 'Modo demo: no he reconocido ningún ámbito en el texto. Nombra la actividad (por ejemplo «estudié», «entrené», «ahorré») o usa «Sin IA».' };
+        const items = [];
+        for (const a of hits.slice(0, 2)) {
+          try {
+            const xp = clamp(Math.round((min || 30) / 4) + 5, 5, 50);
+            const e = award(a.id, 'registro', text, xp, 'Modo demo: puntuación aproximada por el tiempo que mencionas. Con la IA real el comentario se adapta a tu objetivo.', 'Apunta el tiempo y el resultado concreto: la puntuación será más justa.');
+            items.push({ id: e.id, areaId: a.id, xp: e.xp, feedback: e.feedback, tip: e.tip });
+          } catch (err) { if (!items.length) throw err; }
+        }
+        save(); return { items, nota: '' };
+      }
+      if (action === 'misiones') {
+        const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
+        const out = [
+          addMission(a.id, 'diaria', `${a.name}: 25 minutos sin el móvil delante`, 'Cuenta cuando termines el bloque completo.', 12, 'ia'),
+          addMission(a.id, 'semanal', `${a.name}: 4 sesiones esta semana`, 'Cuatro días distintos con al menos 30 minutos.', 35, 'ia'),
+          addMission(a.id, 'reto', `${a.name}: 20 de los próximos 30 días`, 'Lleva la cuenta en el diario; se cumple al llegar a 20.', 80, 'ia')
+        ];
+        save(); return { missions: out };
+      }
+      const week = addDays(today(), -6);
+      const per = D.areas.map(a => ({ a, xp: D.entries.filter(e => e.area_id === a.id && e.day >= week).reduce((s2, e) => s2 + e.xp, 0) })).sort((x, y) => x.xp - y.xp);
+      const data = {
+        descuidadoId: per[0].a.id, motivo: `Solo ${per[0].xp} XP en los últimos 7 días.`,
+        resumen: 'Modo demo: este informe se calcula con reglas simples. Con la IA real recibirás un análisis redactado a partir de tus registros.',
+        prioridades: per.slice(0, 3).map(p => ({ areaId: p.a.id, accion: `Reserva dos bloques de 30 minutos para ${p.a.name.toLowerCase()} esta semana.` })),
+        foco: `Sube ${per[0].a.name} sin dejar caer lo que ya va bien.`, diasCumplidos: 0
+      };
+      const row = { id: uid(), data, created_at: new Date().toISOString() };
+      D.analyses.push(row); save(); return { analysis: row };
+    },
+    async createLeague(name) {
+      await wait();
+      const l = { id: uid(), name: name.trim(), code: Math.random().toString(16).slice(2, 8).toUpperCase(), owner: ME, created_at: new Date().toISOString() };
+      D.leagues.push(l); D.members.push({ league_id: l.id, user_id: ME, joined_at: new Date().toISOString() });
+      ['Invita a la cena', 'Foto de perfil elegida por el ganador una semana', 'Lleva los cafés el lunes', '50 flexiones en directo']
+        .forEach(t => D.punishments.push({ id: uid(), league_id: l.id, text: t, created_at: new Date().toISOString() }));
+      save(); return l;
+    },
+    async joinLeague() { await wait(); fail('codigo_invalido'); },
+    async leaveLeague(id) {
+      await wait();
+      D.members = D.members.filter(m => !(m.league_id === id && m.user_id === ME));
+      D.leagues = D.leagues.filter(l => l.id !== id); save();
+    },
+    async loadLeague(id) {
+      await wait(200);
+      const mem = D.members.filter(m => m.league_id === id);
+      const board = mem.map(m => {
+        if (m.user_id === ME) return { user_id: ME, username: D.profile.username, color: D.profile.color, day_goal: D.profile.day_goal, joined_at: m.joined_at, started: dk(new Date(D.profile.created_at)) };
+        const o = D.others.find(x => x.id === m.user_id);
+        return { user_id: o.id, username: o.username, color: o.color, day_goal: o.day_goal, joined_at: m.joined_at, started: o.started };
+      });
+      const days = [];
+      for (const m of board) {
+        if (m.user_id === ME) {
+          const map = {}; D.entries.forEach(e => { map[e.day] = (map[e.day] || 0) + e.xp; });
+          Object.entries(map).forEach(([day, xp]) => days.push({ user_id: ME, day, xp }));
+        } else Object.entries(D.others.find(x => x.id === m.user_id).days).forEach(([day, xp]) => days.push({ user_id: m.user_id, day, xp }));
+      }
+      const week = addDays(today(), -6);
+      const feed = [
+        ...D.entries.filter(e => e.day >= week).map(e => { const a = D.areas.find(x => x.id === e.area_id) || {}; return { id: e.id, user_id: ME, kind: e.kind, title: e.kind === 'registro' ? '' : e.text, area_name: a.name, area_color: a.color, area_icon: a.icon, xp: e.xp, created_at: e.created_at, kudos: D.kudos.filter(k => k.entry === e.id).length, mine: false }; }),
+        ...D.others.filter(o => mem.some(m => m.user_id === o.id)).flatMap(o => o.feed.map(f => ({ ...f, user_id: o.id, mine: D.kudos.some(k => k.entry === f.id && k.from === ME), kudos: f.kudos + (D.kudos.some(k => k.entry === f.id && k.from === ME) ? 1 : 0) })))
+      ].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 40);
+      return { board, days, feed, punishments: D.punishments.filter(p => p.league_id === id), spin: D.spins.find(x => x.league_id === id && x.period === prevMonth(monthOf(today()))) || null };
+    },
+    async addPunishment(league, text) { await wait(); if (D.punishments.filter(p => p.league_id === league).length >= 24) fail('demasiados_castigos'); D.punishments.push({ id: uid(), league_id: league, text, created_at: new Date().toISOString() }); save(); },
+    async removePunishment(id) { await wait(); D.punishments = D.punishments.filter(p => p.id !== id); save(); },
+    async spin(league) {
+      await wait(300);
+      const period = prevMonth(monthOf(today()));
+      const prev = D.spins.find(x => x.league_id === league && x.period === period); if (prev) return prev;
+      const L = await this.loadLeague(league);
+      const start = period + '-01';
+      const eligible = L.board.filter(m => dk(new Date(m.joined_at)) < monthOf(today()) + '-01');
+      if (eligible.length < 2) fail('sin_mes_previo');
+      const sum = id => L.days.filter(d => d.user_id === id && d.day >= start && monthOf(d.day) === period).reduce((a, d) => a + d.xp, 0);
+      const loser = eligible.sort((a, b) => sum(a.user_id) - sum(b.user_id))[0];
+      const pool = D.punishments.filter(p => p.league_id === league); if (!pool.length) fail('sin_castigos');
+      const sp = { league_id: league, period, loser: loser.user_id, result: pool[Math.floor(Math.random() * pool.length)].text, spun_by: ME, created_at: new Date().toISOString() };
+      D.spins.push(sp); save(); return sp;
+    },
+    async kudos(entry) {
+      await wait(80);
+      const i = D.kudos.findIndex(k => k.entry === entry && k.from === ME);
+      if (i >= 0) { D.kudos.splice(i, 1); save(); return false; }
+      D.kudos.push({ entry, from: ME }); save(); return true;
+    },
+    async deleteAccount() { store.del(KEYD); D = null; },
+    async signOut() { /* en demo no hay sesión */ },
+    // Datos de ejemplo para ver la app funcionando de inmediato
+    seed(name) {
+      const t = today();
+      const started = addDays(t, -26);
+      D.profile = { id: ME, username: name || 'Tú', color: 0, day_goal: 40, created_at: new Date(started + 'T08:00:00Z').toISOString() };
+      const pick = [TEMPLATES[0], TEMPLATES[1], TEMPLATES[2], TEMPLATES[6]];
+      D.areas = pick.map((tp, i) => ({ id: uid(), user_id: ME, name: tp.name, icon: tp.icon, color: tp.color, goal: ['Aprobar las finales de junio con media de 7', 'Correr una 10K en menos de 55 minutos', 'Ahorrar 3.000 € antes del verano', 'Lanzar la primera versión de mi app'][i], context: '', position: i, created_at: new Date().toISOString() }));
+      D.habits = pick.map((tp, i) => ({ id: uid(), user_id: ME, area_id: D.areas[i].id, title: tp.habits[0][0], xp: tp.habits[0][1], archived: false, created_at: new Date().toISOString() }));
+      const texts = ['Repasé el tema 4 de Contabilidad y resolví 10 ejercicios', 'Rodaje suave de 6 km', 'Revisé las suscripciones y cancelé dos', 'Monté la pantalla de registro de la app', 'Simulacro de examen de 2 horas', 'Series en la pista: 6x400', 'Pasé 150 € a la cuenta de ahorro', 'Arreglé el login y subí la versión de prueba'];
+      let r = 7;
+      const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
+      D.entries = [];
+      for (let k = started; k < t; k = addDays(k, 1)) {
+        if (rnd() < 0.1) continue;
+        const n = 2 + Math.floor(rnd() * 2);
+        for (let j = 0; j < n; j++) {
+          const ai = Math.floor(rnd() * 4);
+          const kind = rnd() < .5 ? 'habito' : 'registro';
+          D.entries.push({ id: uid(), user_id: ME, area_id: D.areas[ai].id, day: k, kind, text: kind === 'habito' ? D.habits[ai].title : texts[(ai + j * 4) % 8], xp: kind === 'habito' ? D.habits[ai].xp : 15 + Math.floor(rnd() * 26), feedback: kind === 'registro' ? 'Buen bloque: concreto y medible.' : '', tip: kind === 'registro' ? 'La próxima vez apunta cuánto tiempo le dedicaste.' : '', habit_id: kind === 'habito' ? D.habits[ai].id : null, mission_id: null, created_at: new Date(k + 'T' + String(9 + j * 4).padStart(2, '0') + ':15:00Z').toISOString() });
+        }
+      }
+      D.missions = [];
+      addMission(D.areas[0].id, 'diaria', 'Resolver 5 ejercicios del tema 5 sin mirar la solución', 'Cuenta cuando tengas los 5 corregidos.', 15, 'ia');
+      addMission(D.areas[1].id, 'semanal', 'Tres salidas a correr esta semana, una de 8 km', 'Se cumple con las tres salidas hechas.', 40, 'ia');
+      addMission(D.areas[2].id, 'reto', 'Treinta días sin compras impulsivas', 'Todo gasto no previsto espera 48 horas antes de comprarlo.', 80, 'ia');
+      // Liga de ejemplo con rivales ficticios, marcados como ejemplo
+      const lg = { id: uid(), name: 'Liga de ejemplo', code: 'DEMO42', owner: ME, created_at: new Date().toISOString() };
+      D.leagues = [lg];
+      D.members = [{ league_id: lg.id, user_id: ME, joined_at: new Date(addDays(t, -60) + 'T10:00:00Z').toISOString() }];
+      D.others = [['Marta (ejemplo)', 1, 0.92, 52], ['Iker (ejemplo)', 6, 0.7, 38], ['Lucía (ejemplo)', 4, 0.8, 46]].map(([n, c, rate, avg], i) => {
+        const days = {}; const feed = [];
+        for (let k = addDays(t, -70); k <= t; k = addDays(k, 1)) {
+          if (rnd() < rate) days[k] = Math.round(avg * (0.6 + rnd() * 0.8));
+        }
+        const id = 'ej' + i;
+        [['habito', 'Correr 5 km', 'Cuerpo', 1, 'pesa', 20], ['mision', 'Leer 30 páginas', 'Mente', 4, 'bombilla', 15], ['registro', '', 'Trabajo', 6, 'maletin', 30]].forEach((f, j) => {
+          feed.push({ id: 'f' + i + j, kind: f[0], title: f[1], area_name: f[2], area_color: f[3], area_icon: f[4], xp: f[5], created_at: new Date(Date.now() - (i * 3 + j + 1) * 3600e3 * 2).toISOString(), kudos: j % 2 });
+        });
+        D.members.push({ league_id: lg.id, user_id: id, joined_at: new Date(addDays(t, -60) + 'T1' + i + ':00:00Z').toISOString() });
+        return { id, username: n, color: c, day_goal: 40, started: addDays(t, -70), days, feed };
+      });
+      D.punishments = ['Invita a la cena', 'Foto de perfil elegida por el ganador una semana', 'Lleva los cafés el lunes', '50 flexiones en directo', 'Ducha fría 3 días'].map(x => ({ id: uid(), league_id: lg.id, text: x, created_at: new Date().toISOString() }));
+      save();
+    },
+    reset() { store.del(KEYD); D = { profile: null, areas: [], habits: [], missions: [], entries: [], analyses: [], leagues: [], members: [], others: [], punishments: [], spins: [], kudos: [] }; }
+  };
+}
+
+const api = DEMO ? demoApi() : remoteApi();
+
+// ─── Cálculos ────────────────────────────────────────────────────────────────
+// Índice compuesto: cada día cumplido ×1,01; cada día fallado ×0,99, salvo que haya comodín.
+// Comodines: empiezas con 1 y ganas 1 por cada 7 días seguidos (máximo 2). Se gastan solos.
+function computeSeries(dayMap, start, goal, today = dk()) {
+  let idx = 1, streak = 0, best = 0, freezes = 1, met = 0, miss = 0, frozen = 0;
+  const list = [];
+  if (!start || start > today) start = today;
+  if (diffDays(start, today) > 800) start = addDays(today, -800);
+  for (let k = start; k <= today; k = addDays(k, 1)) {
+    const xp = dayMap[k] || 0;
+    let st;
+    if (xp >= goal) { st = 'met'; idx *= 1.01; met++; streak++; if (streak % 7 === 0 && freezes < 2) freezes++; }
+    else if (k === today) st = 'pending';
+    else if (freezes > 0) { st = 'frozen'; freezes--; frozen++; }
+    else { st = 'miss'; idx *= 0.99; miss++; streak = 0; }
+    best = Math.max(best, streak);
+    list.push({ k, xp, st, idx });
+  }
+  const n = met + miss + frozen;
+  const todayXp = dayMap[today] || 0;
+  return { list, idx, streak, best, freezes, met, miss, frozen, n, dayN: list.length, todayXp, todayMet: todayXp >= goal };
+}
+const lvl = (xp, k) => Math.floor((1 + Math.sqrt(1 + 4 * Math.max(0, xp) / k)) / 2);
+function levelInfo(xp, k) {
+  const l = lvl(xp, k), lo = k * l * (l - 1), hi = k * l * (l + 1);
+  return { level: l, cur: xp - lo, span: hi - lo, pct: clamp((xp - lo) / (hi - lo) * 100, 0, 100) };
+}
+const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
+
+// ─── Estado ──────────────────────────────────────────────────────────────────
+const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], league: null, leagueId: store.get('p3678_league', null) };
+const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', diarioArea: 'all', diarioLimit: 30, sheet: null, authMode: 'in', authMsg: '', authErr: '', obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+
+const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
+const mySeries = () => computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : dk(), S.me ? S.me.day_goal : 40);
+const areaById = id => S.areas.find(a => a.id === id);
+const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
+const habitDone = id => S.entries.some(e => e.habit_id === id && e.day === dk());
+
+async function loadAll() {
+  const d = await api.loadMe();
+  S.me = d.profile; S.areas = d.areas || []; S.habits = d.habits || []; S.missions = d.missions || []; S.entries = d.entries || [];
+  S.days = Object.fromEntries((d.days || []).map(x => [x.day, x.xp]));
+  S.areaXp = Object.fromEntries((d.areaXp || []).map(x => [x.area_id, x]));
+  S.analysis = d.analysis; S.leagues = d.leagues || [];
+  if (!S.leagues.some(l => l.id === S.leagueId)) S.leagueId = S.leagues[0] ? S.leagues[0].id : null;
+  store.set('p3678_league', S.leagueId);
+  S.loaded = true; ui.lastLoad = Date.now();
+}
+async function loadLeague() {
+  if (!S.leagueId) { S.league = null; return; }
+  const id = S.leagueId;
+  const L = await api.loadLeague(id);
+  if (id === S.leagueId) S.league = { id, ...L };
+}
+
+// Envuelve una acción: estado de carga, errores visibles, recarga y celebraciones
+async function act(key, fn, { reload = true, league = false, before: given } = {}) {
+  if (ui.busy[key]) return;
+  ui.busy[key] = true; ui.saving++; paintSync(); render();
+  const before = given || { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
+  try {
+    const r = await fn();
+    if (reload) await loadAll();
+    if (league || ui.tab === 'liga') await loadLeague().catch(() => {});
+    const ser = mySeries();
+    const lv = levelInfo(totalXp(), 60).level;
+    if (lv > before.level) openSheet({ type: 'levelup', level: lv });
+    else if (ser.todayMet && !before.met) toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good');
+    return r;
+  } catch (e) {
+    toast(e instanceof AppError ? e.message : 'Algo ha fallado. Inténtalo de nuevo.');
+    if (!(e instanceof AppError)) console.error(e);
+    throw e;
+  } finally {
+    ui.busy[key] = false; ui.saving--; paintSync(); render();
+  }
+}
+const quiet = p => p.catch(() => {});
+
+// ─── Avisos ──────────────────────────────────────────────────────────────────
+let toastT;
+function toast(msg, kind) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.className = 'toast show' + (kind ? ' ' + kind : '');
+  clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, 3200);
+}
+function popXp(ev, xp) {
+  if (!ev || !ev.clientX || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = h('div', { class: 'pop', style: `left:${ev.clientX - 14}px;top:${ev.clientY - 30}px` }, '+' + xp);
+  document.body.append(el); setTimeout(() => el.remove(), 950);
+}
+function paintSync() {
+  const el = document.getElementById('sync');
+  if (!el) return;
+  el.textContent = ui.saving > 0 ? 'GUARDANDO…' : (navigator.onLine === false ? 'SIN CONEXIÓN' : (DEMO ? 'DEMO' : ''));
+  el.className = 'sync' + (navigator.onLine === false ? ' err' : '');
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copiado'); }
+  catch { toast('No se ha podido copiar: ' + text); }
+}
+
+// ─── Piezas de interfaz ──────────────────────────────────────────────────────
+function btn(label, onclick, { cls = '', busy = false, disabled = false, ico, type = 'button', id } = {}) {
+  return h('button', { type, class: 'btn ' + cls, onclick, disabled: disabled || busy, 'aria-busy': busy ? 'true' : null, id },
+    busy ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : (ico ? icon(ico) : null), label);
+}
+// Las barras se animan desde su último valor, no desde 0, aunque la vista se vuelva a pintar
+const widths = new Map();
+function grow(el, key, pctV) {
+  const v = clamp(pctV, 0, 100);
+  const from = key && widths.has(key) ? widths.get(key) : 0;
+  el.style.width = from + '%';
+  if (key) widths.set(key, v);
+  if (from === v) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = v + '%'; }));
+}
+function bar(pctV, c, key) {
+  const i = h('i');
+  const b = h('div', { class: 'bar', vars: { '--c': c || 'var(--accent)' } }, i);
+  grow(i, key, pctV);
+  return b;
+}
+const aico = (a, lg) => h('span', { class: 'aico' + (lg ? ' lg' : ''), vars: { '--c': color(a ? a.color : 0) } }, icon(a ? a.icon : 'diana'));
+const avatar = (name, c, cls) => h('span', { class: 'avatar ' + (cls || ''), vars: { '--pc': color(c) }, 'aria-hidden': 'true' }, initial(name));
+function secHead(title, action) { return h('div', { class: 'sec-head' }, h('h2', { class: 'sec-title' }, title), action || null); }
+function field(labelText, control, id) { return h('div', { class: 'field' }, h('label', { for: id }, labelText), control); }
+function emptyBox(title, text, action) { return h('div', { class: 'empty' }, h('b', null, title), text ? h('span', null, text) : null, action || null); }
+function skeleton() { return [h('div', { class: 'sk', style: 'height:250px;border-radius:22px' }), h('div', { class: 'sk', style: 'height:140px' }), h('div', { class: 'sk', style: 'height:180px' })]; }
+
+// ─── Gráfico del índice ──────────────────────────────────────────────────────
+function indexChart(ser) {
+  const pts = [1, ...ser.list.map(p => p.idx)];
+  const N = pts.length - 1;
+  const ideal = pts.map((_, i) => Math.pow(1.01, i));
+  let lo = Math.min(1, ...pts), hi = Math.max(...pts, ...ideal);
+  if (hi - lo < 0.04) hi = lo + 0.04;
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const W = 300, H = 100;
+  const x = i => N ? (i / N) * W : W;
+  const y = v => H - (v - lo) / (hi - lo) * H;
+  const line = arr => arr.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Tu índice frente a la curva del 1% diario: ${pct(ser.idx)}% frente a ${pct(ideal[N])}%` },
+    s('line', { class: 'base', x1: 0, x2: W, y1: y(1), y2: y(1), 'vector-effect': 'non-scaling-stroke' }),
+    s('path', { class: 'area', d: line(pts) + ` L${x(N)} ${H} L0 ${H} Z` }),
+    s('path', { class: 'ideal', d: line(ideal), 'vector-effect': 'non-scaling-stroke' }),
+    s('path', { class: 'mine', d: line(pts), 'vector-effect': 'non-scaling-stroke' }));
+  const dot = h('span', { style: `position:absolute;width:9px;height:9px;border-radius:50%;background:var(--hero-ink);box-shadow:0 0 0 4px var(--hero-3);left:calc(${x(N) / W * 100}% - 4.5px);top:calc(${y(pts[N]) / H * 100}% - 4.5px)` });
+  return h('div', { class: 'chart' }, svg, dot);
+}
+
+// ─── Vistas ──────────────────────────────────────────────────────────────────
+const TABS = [['hoy', 'Hoy', 'hoy'], ['misiones', 'Misiones', 'bandera'], ['liga', 'Liga', 'trofeo'], ['ambitos', 'Ámbitos', 'radar'], ['tu', 'Tú', 'yo']];
+
+function viewHoy() {
+  const ser = mySeries();
+  const goal = S.me.day_goal;
+  const idealNow = Math.pow(1.01, ser.n);
+  const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
+  const rem = Math.max(0, 365 - ser.dayN);
+  const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
+  const out = [];
+
+  out.push(h('section', { class: 'hero', 'aria-label': 'Tu índice' },
+    h('div', { class: 'hero-top' },
+      h('span', { class: 'mono-label' }, 'Índice · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : '')),
+      h('span', { class: 'mono-label' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%')),
+    h('div', { class: 'hero-num num' }, pct(ser.idx), h('small', null, '%')),
+    h('p', { class: 'hero-sub' }, ser.n === 0
+      ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
+      : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
+    indexChart(ser),
+    h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
+
+  // Estado del día
+  const left = Math.max(0, goal - ser.todayXp);
+  const strip = [];
+  for (let i = 20; i >= 0; i--) {
+    const k = addDays(dk(), -i);
+    const p = ser.list.find(x => x.k === k);
+    strip.push(h('i', { class: p ? p.st : 'pre', title: dateLabel(k) + ': ' + (p ? p.xp + ' XP' : 'antes de empezar') }));
+  }
+  const meter = h('div', { class: 'meter' + (ser.todayMet ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': goal, 'aria-valuenow': Math.min(goal, ser.todayXp), 'aria-label': 'XP de hoy frente al mínimo diario' }, h('i'));
+  grow(meter.firstChild, 'today', ser.todayXp / goal * 100);
+  out.push(h('section', { class: 'today' },
+    h('div', { class: 'today-row' },
+      h('div', { class: 'today-xp' }, ser.todayXp, h('span', null, ' / ' + goal + ' XP hoy')),
+      ser.todayMet ? h('span', { class: 'chip good' }, icon('check'), '1% sumado') : h('span', { class: 'chip' }, 'Faltan ', h('b', null, left), ' XP')),
+    meter,
+    h('div', { class: 'chips' },
+      h('span', { class: 'chip' }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
+      h('span', { class: 'chip' }, icon('copo'), h('b', null, ser.freezes), ser.freezes === 1 ? ' comodín' : ' comodines'),
+      ser.todayXp >= DAY_CAP - 60 ? h('span', { class: 'chip bad' }, 'Tope: ' + (DAY_CAP - ser.todayXp) + ' XP') : null),
+    h('div', { class: 'strip', 'aria-label': 'Últimos 21 días' }, strip),
+    h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy'))));
+
+  // Hábitos
+  const habits = S.habits.filter(x => areaById(x.area_id));
+  out.push(h('section', { class: 'sec' },
+    secHead('Hábitos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
+    habits.length ? h('div', { class: 'list' }, habits.map(hb => {
+      const a = areaById(hb.area_id), done = habitDone(hb.id);
+      return h('div', { class: 'row' + (done ? ' done' : '') },
+        h('button', { class: 'check' + (done ? ' on' : ''), type: 'button', vars: { '--c': color(a.color) }, 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) },
+          s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title), h('div', { class: 'row-meta' }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name)),
+        h('span', { class: 'row-xp' }, '+' + hb.xp));
+    })) : emptyBox('Sin hábitos todavía', 'Los hábitos se marcan con un toque y suman su XP cada día.', btn('Añadir hábito', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' }))));
+
+  // Registro libre
+  const ta = h('textarea', { id: 'log-text', rows: 3, maxlength: 600, placeholder: 'Ej.: estudié 2 h de Contabilidad y salí a correr 40 minutos' });
+  ta.value = ui.draft;
+  const go = btn('Puntuar', () => submitLog(), { busy: ui.busy.log, ico: 'chispa', id: 'log-go' });
+  const sync = () => { go.disabled = ui.busy.log || ui.draft.trim().length < 3; };
+  ta.addEventListener('input', e => { ui.draft = e.target.value; store.set('p3678_draft', ui.draft); sync(); });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitLog(); });
+  sync();
+  out.push(h('section', { class: 'sec' },
+    secHead('¿Qué has hecho?'),
+    h('div', { class: 'composer' },
+      h('label', { for: 'log-text', class: 'label', style: 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)' }, 'Describe lo que has hecho'),
+      ta,
+      h('div', { class: 'composer-foot' },
+        h('span', { class: 'small faint', style: 'flex:1;min-width:160px' }, DEMO ? 'Modo demo: puntuación aproximada sin IA.' : 'La IA lo reparte entre tus ámbitos y puntúa el esfuerzo real.'),
+        h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('Sin IA', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
+    resultCards()));
+
+  // Misiones de hoy
+  const dueToday = S.missions.filter(m => m.status === 'activa' && m.expires_on === dk() && areaById(m.area_id));
+  if (dueToday.length) out.push(h('section', { class: 'sec' }, secHead('Caducan hoy', h('button', { class: 'link', type: 'button', onclick: () => goTab('misiones') }, 'Ver todas')), h('div', { class: 'list' }, dueToday.map(missionRow))));
+
+  // Liga
+  out.push(leagueTeaser());
+  return out;
+}
+
+function resultCards() {
+  const r = ui.result;
+  if (!r) return null;
+  if (!r.items.length) return h('div', { class: 'notice bad', role: 'status' }, r.nota === 'tope_diario' ? ERR.tope_diario : (r.nota || 'No he podido asociarlo a ningún ámbito. Prueba a ser más concreto.'));
+  return h('div', { class: 'sec', role: 'status' }, r.items.map(it => {
+    const a = areaById(it.areaId);
+    if (!a) return null;
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, aico(a), h('span', { class: 'card-name', style: 'flex:1' }, a.name), h('span', { class: 'row-xp up' }, '+' + it.xp + ' XP')),
+      it.feedback ? h('p', null, it.feedback) : null,
+      it.tip ? h('div', { class: 'fb' }, h('b', null, 'Para mejorar'), h('span', { class: 'muted' }, it.tip)) : null);
+  }));
+}
+
+function standings() {
+  const L = S.league;
+  if (!L) return [];
+  const t = dk(), m = monthOf(t), pm = prevMonth(m);
+  const by = {};
+  for (const d of L.days) (by[d.user_id] || (by[d.user_id] = {}))[d.day] = d.xp;
+  return L.board.map(p => {
+    const days = by[p.user_id] || {};
+    const ser = computeSeries(days, p.started, p.day_goal, t);
+    let mxp = 0, pxp = 0;
+    for (const [k, v] of Object.entries(days)) { if (monthOf(k) === m) mxp += v; else if (monthOf(k) === pm) pxp += v; }
+    return { ...p, mxp, pxp, idx: ser.idx, streak: ser.streak, todayMet: ser.todayMet, isMe: p.user_id === api.userId() };
+  }).sort((a, b) => b.mxp - a.mxp || String(a.joined_at).localeCompare(String(b.joined_at)));
+}
+function gapLine(rows) {
+  const i = rows.findIndex(r => r.isMe);
+  if (i < 0 || rows.length < 2) return { pos: 1, text: ['Invita a alguien para competir'] };
+  if (i === 0) {
+    const d = rows[0].mxp - rows[1].mxp;
+    return { pos: 1, text: d > 0 ? ['Sacas ', h('b', null, d + ' XP'), ' a ' + rows[1].username] : ['Empatado con ' + rows[1].username] };
+  }
+  return { pos: i + 1, text: ['A ', h('b', null, (rows[i - 1].mxp - rows[i].mxp) + ' XP'), ' de ' + rows[i - 1].username] };
+}
+function leagueTeaser() {
+  if (!S.leagueId) return h('section', { class: 'sec' }, secHead('Liga'), emptyBox('Compite con tus amigos', 'Una liga mensual: gana quien más XP suma en el mes y el último gira la ruleta del castigo.', btn('Crear o unirme a una liga', () => goTab('liga'), { cls: 'sm', ico: 'trofeo' })));
+  const rows = standings();
+  if (!rows.length) return h('div', { class: 'sk', style: 'height:92px' });
+  const g = gapLine(rows);
+  const lg = S.leagues.find(l => l.id === S.leagueId);
+  return h('section', { class: 'sec' }, secHead(lg ? lg.name : 'Liga', h('button', { class: 'link', type: 'button', onclick: () => goTab('liga') }, 'Clasificación')),
+    h('button', { type: 'button', class: 'board', style: 'border:0;text-align:left;width:100%;padding:0', onclick: () => goTab('liga') },
+      h('div', { class: 'board-head' }, h('span', { class: 'board-pos' }, g.pos, h('sup', null, 'º')),
+        h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS DE ' + monthName(monthOf(dk())).toUpperCase())))));
+}
+
+function missionRow(m) {
+  const a = areaById(m.area_id);
+  const left = diffDays(dk(), m.expires_on);
+  const exp = left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días';
+  return h('div', { class: 'row' },
+    h('button', { class: 'check', type: 'button', vars: { '--c': color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); toast('+' + r.xp + ' XP · misión cumplida'); }).catch(() => {}) },
+      s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-title' }, m.title),
+      m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
+      h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
+    h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
+      h('span', { class: 'row-xp' }, '+' + m.xp),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
+}
+
+function viewMisiones() {
+  const t = dk();
+  const active = S.missions.filter(m => m.status === 'activa' && m.expires_on >= t && areaById(m.area_id) && (ui.misArea === 'all' || m.area_id === ui.misArea));
+  const done = S.missions.filter(m => m.status === 'hecha').slice(0, 12);
+  const genArea = ui.misArea !== 'all' ? areaById(ui.misArea) : S.areas[0];
+  const out = [h('div', null, h('h1', { class: 'page-title' }, 'Misiones'), h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.'))];
+  out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por ámbito' },
+    h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; render(); } }, 'Todas'),
+    S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
+  if (genArea) out.push(h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, aico(genArea), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, genArea.name), h('div', { class: 'small faint' }, 'Una diaria, una semanal y un reto adaptados a tu objetivo.'))),
+    h('div', { class: 'actions' },
+      btn('Generar con IA', () => act('gen', async () => { await api.ia('misiones', { area_id: genArea.id }); toast('3 misiones nuevas en ' + genArea.name); }).catch(() => {}), { busy: ui.busy.gen, ico: 'chispa' }),
+      btn('A mano', () => openSheet({ type: 'mission', area: genArea.id }), { cls: 'ghost' }))));
+  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Retos']];
+  let any = false;
+  for (const [kind, title] of groups) {
+    const list = active.filter(m => m.kind === kind);
+    if (!list.length) continue;
+    any = true;
+    out.push(h('section', { class: 'sec' }, secHead(title, h('span', { class: 'mono-label' }, list.length)), h('div', { class: 'list' }, list.map(missionRow))));
+  }
+  if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero un ámbito.'));
+  if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
+    h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
+  return out;
+}
+
+function viewLiga() {
+  const out = [];
+  if (!S.leagues.length) {
+    const name = h('input', { type: 'text', id: 'lg-name', maxlength: 30, placeholder: 'Ej.: Los de siempre' });
+    const code = h('input', { type: 'text', id: 'lg-code', maxlength: 8, placeholder: 'A1B2C3', autocapitalize: 'characters', style: 'font-family:var(--f-mono);letter-spacing:.12em' });
+    out.push(h('div', null, h('h1', { class: 'page-title' }, 'Liga'), h('p', { class: 'page-sub' }, 'Cada mes gana quien más XP suma. El último gira la ruleta del castigo el día 1. Hasta 8 personas por liga.')));
+    out.push(h('form', { class: 'card', onsubmit: e => { e.preventDefault(); const v = name.value.trim(); if (v.length < 2) return toast('Ponle un nombre de al menos 2 letras'); act('lg', async () => { const l = await api.createLeague(v); S.leagueId = l.id; store.set('p3678_league', l.id); }, { league: true }).catch(() => {}); } },
+      h('div', { class: 'card-name' }, 'Crear una liga'), field('Nombre', name, 'lg-name'), btn('Crear liga', null, { type: 'submit', busy: ui.busy.lg })));
+    out.push(h('form', { class: 'card', onsubmit: e => { e.preventDefault(); joinByCode(code.value); } },
+      h('div', { class: 'card-name' }, 'Unirme con un código'), field('Código de invitación', code, 'lg-code'), btn('Unirme', null, { type: 'submit', cls: 'ghost', busy: ui.busy.join })));
+    return out;
+  }
+  const lg = S.leagues.find(l => l.id === S.leagueId) || S.leagues[0];
+  out.push(h('div', null, h('h1', { class: 'page-title' }, lg.name), h('p', { class: 'page-sub' }, 'Clasificación de ' + monthName(monthOf(dk())) + ' por XP del mes')));
+  out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Tus ligas' },
+    S.leagues.map(l => h('button', { type: 'button', 'aria-pressed': l.id === S.leagueId ? 'true' : 'false', onclick: () => { S.leagueId = l.id; store.set('p3678_league', l.id); S.league = null; render(); quiet(loadLeague().then(render)); } }, l.name)),
+    h('button', { type: 'button', onclick: () => openSheet({ type: 'league-add' }) }, icon('mas', ''), 'Otra liga')));
+  if (!S.league || S.league.id !== lg.id) { out.push(h('div', { class: 'sk', style: 'height:300px;border-radius:22px' })); return out; }
+  const rows = standings();
+  const g = gapLine(rows);
+  const top = Math.max(1, ...rows.map(r => r.mxp));
+  out.push(h('section', { class: 'board', 'aria-label': 'Clasificación del mes' },
+    h('div', { class: 'board-head' }, h('span', { class: 'board-pos' }, g.pos, h('sup', null, 'º')),
+      h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
+    h('div', { class: 'lanes' }, rows.map((r, i) => h('div', { class: 'lane' + (r.isMe ? ' me' : ''), vars: { '--pc': color(r.color) } },
+      h('span', { class: 'p' }, i + 1),
+      h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username)),
+      h('span', { class: 'x' }, r.mxp),
+      h('div', { class: 'b' }, bar(r.mxp / top * 100, color(r.color), 'lane' + r.user_id),
+        h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente'))))))));
+
+  // Actividad
+  const names = Object.fromEntries(S.league.board.map(b => [b.user_id, b]));
+  const feed = S.league.feed;
+  out.push(h('section', { class: 'sec feed' }, secHead('Actividad de la semana'),
+    feed.length ? h('div', { class: 'list' }, feed.slice(0, 20).map(f => {
+      const p = names[f.user_id] || { username: '—', color: 0 };
+      const mine = f.user_id === api.userId();
+      const what = f.kind === 'registro' ? 'Registro en ' + f.area_name : f.title;
+      return h('div', { class: 'row' }, avatar(p.username, p.color),
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, h('span', null, p.username), h('span', { class: 'faint', style: 'font-weight:500' }, ' · ' + what)),
+          h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[f.kind]), h('span', null, f.area_name), h('span', null, dateLabel(dk(new Date(f.created_at))) + ', ' + timeLabel(f.created_at)), h('span', { class: 'up', style: 'font-family:var(--f-mono);font-weight:600' }, '+' + f.xp))),
+        mine ? (f.kudos ? h('span', { class: 'kudo', title: 'Ánimos recibidos' }, icon('pulgar'), f.kudos) : null)
+          : h('button', { class: 'kudo', type: 'button', 'aria-pressed': f.mine ? 'true' : 'false', 'aria-label': 'Dar ánimo a ' + p.username, onclick: () => act('k' + f.id, () => api.kudos(f.id), { reload: false, league: true }).catch(() => {}) }, icon('pulgar'), f.kudos || ''));
+    })) : emptyBox('Sin actividad esta semana', 'Lo que marquéis aparecerá aquí. De los registros libres solo se ve el ámbito, no el texto.')));
+
+  // Mes pasado y ruleta
+  const pm = prevMonth(monthOf(dk()));
+  const eligible = rows.filter(r => dk(new Date(r.joined_at)) < monthOf(dk()) + '-01');
+  const prevSorted = [...eligible].sort((a, b) => b.pxp - a.pxp);
+  const pun = S.league.punishments;
+  const spin = S.league.spin;
+  const sec = h('section', { class: 'sec' }, secHead('Ruleta de ' + monthName(pm)));
+  if (eligible.length >= 2) {
+    const winner = prevSorted[0];
+    sec.append(h('div', { class: 'card' },
+      h('div', { class: 'small faint' }, 'Ganó ' + monthName(pm)),
+      h('div', { class: 'card-head' }, avatar(winner.username, winner.color), h('span', { class: 'card-name', style: 'flex:1' }, winner.username), h('span', { class: 'row-xp' }, winner.pxp + ' XP')),
+      wheel(pun, spin),
+      spin ? h('div', { class: 'notice info', role: 'status' }, h('b', null, (names[spin.loser] || { username: '—' }).username), ' quedó último. Castigo: ', h('b', null, spin.result))
+        : btn('Girar la ruleta', () => doSpin(), { busy: ui.busy.spin, disabled: !pun.length, ico: 'diana' })));
+  } else {
+    sec.append(h('p', { class: 'small muted', style: 'padding:0 2px' }, 'El día 1 de cada mes se cierra la clasificación y quien quedó último gira esta ruleta. Hace falta que la liga haya jugado el mes entero con al menos 2 personas.'));
+  }
+  const pin = h('input', { type: 'text', id: 'pun-new', maxlength: 80, placeholder: 'Añadir castigo' });
+  sec.append(h('div', { class: 'list' },
+    pun.map(p => h('div', { class: 'row', style: 'min-height:48px' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title', style: 'font-weight:500' }, p.text)),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Quitar ' + p.text, onclick: () => act('p' + p.id, () => api.removePunishment(p.id), { reload: false, league: true }).catch(() => {}) }, icon('cerrar')))),
+    h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const v = pin.value.trim(); if (v.length < 2) return; act('padd', () => api.addPunishment(S.leagueId, v), { reload: false, league: true }).catch(() => {}); } },
+      h('label', { for: 'pun-new', style: 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)' }, 'Nuevo castigo'),
+      pin, btn('Añadir', null, { type: 'submit', cls: 'sm ghost', busy: ui.busy.padd }))));
+  out.push(sec);
+
+  // Invitar
+  const link = location.origin + location.pathname + '?liga=' + lg.code;
+  out.push(h('section', { class: 'sec' }, secHead('Invitar'),
+    h('div', { class: 'card' },
+      h('div', { class: 'small faint' }, 'Código de la liga'),
+      h('div', { class: 'code num' }, lg.code),
+      h('div', { class: 'actions' },
+        btn('Copiar enlace', () => copyText(link), { cls: 'ghost sm', ico: 'copiar' }),
+        navigator.share ? btn('Compartir', () => navigator.share({ title: '3678%', text: 'Únete a mi liga «' + lg.name + '» en 3678%', url: link }).catch(() => {}), { cls: 'ghost sm', ico: 'compartir' }) : null)),
+    h('button', { class: 'link', type: 'button', style: 'color:var(--down);align-self:flex-start', onclick: () => openSheet({ type: 'confirm', title: 'Salir de ' + lg.name, text: 'Dejarás de aparecer en la clasificación. Tu XP no se pierde. Si eres la última persona, la liga se borra.', ok: 'Salir de la liga', danger: true, run: () => act('leave', async () => { await api.leaveLeague(lg.id); S.league = null; }) }) }, 'Salir de la liga')));
+  return out;
+}
+
+function wheel(items, spin) {
+  const n = Math.max(items.length, 1), R = 100, c = 110;
+  const g = s('g', { class: 'wheel', id: 'wheel' });
+  items.forEach((p, i) => {
+    const a0 = (i / n) * Math.PI * 2 - Math.PI / 2, a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const d = n === 1 ? `M${c} ${c - R}A${R} ${R} 0 1 1 ${c - 0.01} ${c - R}Z` : `M${c} ${c}L${c + R * Math.cos(a0)} ${c + R * Math.sin(a0)}A${R} ${R} 0 ${large} 1 ${c + R * Math.cos(a1)} ${c + R * Math.sin(a1)}Z`;
+    g.append(s('path', { d, fill: color(i), stroke: 'var(--s1)', 'stroke-width': 2 }));
+    const am = (a0 + a1) / 2;
+    const tx = c + R * 0.58 * Math.cos(am), ty = c + R * 0.58 * Math.sin(am);
+    const label = p.text.length > 16 ? p.text.slice(0, 15) + '…' : p.text;
+    const deg = am * 180 / Math.PI;
+    g.append(s('text', { x: tx, y: ty, 'text-anchor': 'middle', 'dominant-baseline': 'middle', transform: `rotate(${deg > 90 && deg < 270 ? deg + 180 : deg} ${tx} ${ty})` }, label));
+  });
+  g.append(s('circle', { cx: c, cy: c, r: 14, fill: 'var(--t1)' }));
+  const svg = s('svg', { viewBox: '0 0 220 220', role: 'img', 'aria-label': 'Ruleta con ' + items.length + ' castigos' }, g);
+  if (spin) {
+    const i = Math.max(0, items.findIndex(p => p.text === spin.result));
+    g.style.transition = 'none';
+    g.style.transform = `rotate(${-((i + 0.5) / n) * 360}deg)`;
+  }
+  return h('div', { class: 'wheel-wrap' }, h('span', { class: 'wheel-pin', 'aria-hidden': 'true' }), svg);
+}
+async function doSpin() {
+  try {
+    const sp = await act('spin', () => api.spin(S.leagueId), { reload: false });
+    const items = S.league.punishments;
+    const g = document.getElementById('wheel');
+    S.league.spin = null; render();
+    const g2 = document.getElementById('wheel');
+    const i = Math.max(0, items.findIndex(p => p.text === sp.result));
+    const target = 360 * 6 - ((i + 0.5) / items.length) * 360;
+    if (g2) { g2.getBoundingClientRect(); g2.style.transform = `rotate(${target}deg)`; }
+    setTimeout(() => { S.league.spin = sp; render(); toast('Castigo: ' + sp.result); }, g || g2 ? 4300 : 0);
+  } catch { /* ya avisado */ }
+}
+
+function radarCard() {
+  const areas = S.areas, n = areas.length;
+  if (n < 3) return null;
+  const cx = 210, cy = 175, R = 92;
+  const cont = xp => { const i = levelInfo(xp, 25); return i.level - 1 + i.cur / i.span; };
+  const now = areas.map(a => cont(axp(a.id).xp));
+  const prev = areas.map(a => cont(axp(a.id).xp - axp(a.id).xp7));
+  const max = Math.max(3, Math.ceil(Math.max(...now)) + 1);
+  const pt = (i, r) => { const ang = -Math.PI / 2 + 2 * Math.PI * i / n; return [cx + r * Math.cos(ang), cy + r * Math.sin(ang), Math.cos(ang), Math.sin(ang)]; };
+  const poly = vals => vals.map((v, i) => pt(i, v / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ');
+  const svg = s('svg', { class: 'radar', viewBox: '0 0 420 350', role: 'img', 'aria-label': 'Radar de niveles: ' + areas.map(a => a.name + ' nivel ' + levelInfo(axp(a.id).xp, 25).level).join(', ') });
+  for (let r = 1; r <= max; r++) {
+    svg.append(s('polygon', { class: 'grid', points: areas.map((_, i) => pt(i, r / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ') }));
+    if (r === max || (max <= 4) || r % Math.ceil(max / 3) === 0) svg.append(s('text', { class: 'tick', x: cx + 4, y: cy - r / max * R - 3 }, 'Nv ' + (r + 1)));
+  }
+  areas.forEach((a, i) => { const e = pt(i, R); svg.append(s('line', { class: 'grid', x1: cx, y1: cy, x2: e[0].toFixed(1), y2: e[1].toFixed(1) })); });
+  svg.append(s('polygon', { class: 'prev', points: poly(prev) }), s('polygon', { class: 'now', points: poly(now) }));
+  areas.forEach((a, i) => {
+    const p = pt(i, now[i] / max * R);
+    svg.append(s('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 4.5, fill: color(a.color) }));
+    const l = pt(i, R + 14);
+    const anchor = l[2] > 0.3 ? 'start' : l[2] < -0.3 ? 'end' : 'middle';
+    const dy = l[3] > 0.3 ? 12 : l[3] < -0.3 ? -4 : 4;
+    svg.append(s('text', { x: l[0].toFixed(1), y: (l[1] + dy).toFixed(1), 'text-anchor': anchor }, a.name.length > 12 ? a.name.slice(0, 11) + '…' : a.name));
+  });
+  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Equilibrio'), h('span', { class: 'mono-label' }, 'Línea: hace 7 días')), svg);
+}
+
+function viewAmbitos() {
+  const out = [h('div', { class: 'sec-head', style: 'align-items:flex-end' }, h('h1', { class: 'page-title' }, 'Ámbitos'), btn('Añadir', () => openSheet({ type: 'area' }), { cls: 'sm', ico: 'mas' }))];
+  if (!S.areas.length) { out.push(emptyBox('Sin ámbitos', 'Cada ámbito tiene su nivel, su objetivo y sus hábitos.')); return out; }
+  out.push(radarCard());
+  for (const a of S.areas) {
+    const x = axp(a.id), li = levelInfo(x.xp, 25);
+    const habits = S.habits.filter(hb => hb.area_id === a.id);
+    out.push(h('section', { class: 'card' },
+      h('div', { class: 'card-head' }, aico(a, true), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, a.name), h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta semana')), h('span', { class: 'lv' }, 'Nv ' + li.level),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: () => openSheet({ type: 'area', area: a }) }, icon('editar'))),
+      bar(li.pct, color(a.color), 'area' + a.id),
+      a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
+      h('div', { class: 'habit-list' },
+        habits.map(hb => h('div', { class: 'habit-line' }, h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp)), h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'))),
+        h('button', { type: 'button', class: 'link', style: 'align-self:flex-start', onclick: () => openSheet({ type: 'habit', area: a.id }) }, '+ Hábito diario'))));
+  }
+  // Diario
+  const list = S.entries.filter(e => ui.diarioArea === 'all' || e.area_id === ui.diarioArea);
+  out.push(h('section', { class: 'sec' }, secHead('Diario'),
+    h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar diario' },
+      h('button', { type: 'button', 'aria-pressed': ui.diarioArea === 'all' ? 'true' : 'false', onclick: () => { ui.diarioArea = 'all'; ui.diarioLimit = 30; render(); } }, 'Todo'),
+      S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.diarioArea === a.id ? 'true' : 'false', onclick: () => { ui.diarioArea = a.id; ui.diarioLimit = 30; render(); } }, a.name))),
+    list.length ? h('div', { class: 'list' }, list.slice(0, ui.diarioLimit).map(e => {
+      const a = areaById(e.area_id);
+      const canDel = e.kind === 'registro' && e.day === dk();
+      return h('div', { class: 'row', style: 'align-items:flex-start' }, aico(a),
+        h('div', { class: 'row-body' },
+          h('div', { class: 'row-title', style: 'font-weight:500' }, e.text),
+          h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[e.kind]), h('span', null, dateLabel(e.day) + ', ' + timeLabel(e.created_at)), a ? h('span', null, a.name) : null),
+          e.feedback ? h('div', { class: 'mission-detail' }, e.feedback) : null,
+          e.tip ? h('div', { class: 'mission-detail' }, h('b', null, 'Para mejorar: '), e.tip) : null),
+        h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end' }, h('span', { class: 'row-xp up' }, '+' + e.xp),
+          canDel ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Borrar registro', onclick: () => openSheet({ type: 'confirm', title: 'Borrar registro', text: 'Se restarán ' + e.xp + ' XP de hoy. Solo se pueden borrar registros del mismo día.', ok: 'Borrar', danger: true, run: () => act('del', () => api.deleteEntry(e.id)) }) }, icon('cerrar')) : null));
+    })) : emptyBox('Nada por aquí', 'Tus registros, hábitos y misiones cumplidas aparecerán en el diario.'),
+    list.length > ui.diarioLimit ? btn('Ver más', () => { ui.diarioLimit += 30; render(); }, { cls: 'ghost' }) : null));
+  return out;
+}
+
+const ACHS = [
+  ['Primer paso', 'Tu primer XP', 'chispa', 0, d => d.total > 0],
+  ['Tres seguidos', 'Racha de 3 días', 'llama', 1, d => d.best >= 3],
+  ['Semana redonda', 'Racha de 7 días', 'llama', 3, d => d.best >= 7],
+  ['Mes de hierro', 'Racha de 30 días', 'llama', 5, d => d.best >= 30],
+  ['Centenario', 'Racha de 100 días', 'trofeo', 4, d => d.best >= 100],
+  ['+10%', 'Índice por encima de +10%', 'sube', 2, d => d.idx >= 1.1],
+  ['Doblado', 'Índice por encima de +100%', 'sube', 6, d => d.idx >= 2],
+  ['Especialista', 'Nivel 5 en un ámbito', 'diana', 0, d => d.maxArea >= 5],
+  ['Equilibrio', '3 ámbitos en nivel 3', 'radar', 7, d => d.areas3 >= 3],
+  ['Misionero', '10 misiones cumplidas', 'bandera', 1, d => d.missions >= 10],
+  ['A tope', '250 XP en un día', 'pesa', 3, d => d.maxDay >= DAY_CAP],
+  ['Constante', '50 días cumplidos', 'check', 2, d => d.met >= 50]
+];
+function viewTu() {
+  const ser = mySeries();
+  const total = totalXp();
+  const gi = levelInfo(total, 60);
+  const d = {
+    total, best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
+    maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
+    areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
+    missions: S.missions.filter(m => m.status === 'hecha').length
+  };
+  const out = [];
+  out.push(h('section', { class: 'profile' }, avatar(S.me.username, S.me.color),
+    h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px' },
+      h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username),
+      h('div', { class: 'small muted' }, 'Nivel ' + gi.level + ' · ' + rankOf(gi.level)),
+      bar(gi.pct, color(S.me.color), 'level'),
+      h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
+  out.push(h('div', { class: 'stats' },
+    h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
+    h('div', { class: 'stat' }, h('b', null, ser.best), h('span', { class: 'mono-label' }, 'Mejor racha')),
+    h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
+
+  // Informe
+  const an = S.analysis;
+  const inf = h('section', { class: 'sec' }, secHead('Informe semanal'),
+    h('div', { class: 'card' },
+      h('p', { class: 'small muted' }, 'La IA revisa tus dos últimas semanas, detecta el ámbito que estás dejando de lado y te propone un foco.'),
+      btn(an ? 'Analizar de nuevo' : 'Analizar mi semana', () => act('inf', () => api.ia('informe', {})).catch(() => {}), { busy: ui.busy.inf, ico: 'chispa' })));
+  if (an && an.data) {
+    const x = an.data, neg = areaById(x.descuidadoId);
+    inf.append(h('div', { class: 'small faint', style: 'padding:0 2px' }, 'Último informe: ' + dateLabel(dk(new Date(an.created_at))) + ' ' + timeLabel(an.created_at)));
+    if (neg) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Más descuidado'), h('div', { class: 'card-head' }, aico(neg), h('span', { class: 'card-name' }, neg.name)), x.motivo ? h('p', { class: 'small' }, x.motivo) : null));
+    if (x.resumen) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Resumen'), h('p', null, x.resumen)));
+    if (x.prioridades && x.prioridades.length) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Prioridades'),
+      x.prioridades.map(p => { const a = areaById(p.areaId); return a ? h('div', { class: 'fb' }, h('b', null, a.name), h('span', { class: 'muted' }, p.accion)) : null; })));
+    if (x.foco) inf.append(h('div', { class: 'notice info' }, h('b', null, 'Foco: '), x.foco));
+  }
+  out.push(inf);
+
+  // Logros
+  out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
+    h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test]) => {
+      const on = test(d);
+      return h('div', { 'aria-label': name + (on ? ', conseguido' : ', bloqueado') },
+        h('span', { class: on ? '' : 'off' }, s('svg', { viewBox: '0 0 30 30', 'aria-hidden': 'true' }, s('rect', { width: 30, height: 30, rx: 9, fill: color(c) }), s('g', { transform: 'translate(5 5) scale(.8333)', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: P[ic] })))),
+        h('b', null, name), h('span', null, desc));
+    }))));
+
+  // Ajustes
+  const nm = h('input', { type: 'text', id: 'set-name', maxlength: 20, value: S.me.username });
+  let col = S.me.color, goal = S.me.day_goal;
+  const gv = h('span', { class: 'num' }, goal + ' XP');
+  const gr = h('input', { type: 'range', id: 'set-goal', min: 10, max: 200, step: 5, value: goal, oninput: e => { goal = Number(e.target.value); gv.textContent = goal + ' XP'; } });
+  const sw = h('div', { class: 'pick', role: 'group', 'aria-label': 'Tu color' }, PALETTE.map((c, i) => h('button', { type: 'button', class: 'sw', vars: { '--c': c }, 'aria-label': 'Color ' + (i + 1), 'aria-pressed': i === col ? 'true' : 'false', onclick: e => { col = i; sw.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false')); e.preventDefault(); } })));
+  out.push(h('section', { class: 'sec' }, secHead('Ajustes'),
+    h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
+      field('Nombre en la liga', nm, 'set-name'),
+      h('div', null, h('span', { class: 'label' }, 'Color'), sw),
+      h('div', null, h('label', { for: 'set-goal' }, 'Mínimo diario para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Cuenta para todo tu historial. Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
+      btn('Guardar', null, { type: 'submit', busy: ui.busy.set }))));
+
+  // Instalar
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+  if (ui.installEvt || ios) out.push(h('section', { class: 'card' }, h('div', { class: 'card-name' }, 'Instalar en el móvil'),
+    ios ? h('p', { class: 'small muted' }, 'En Safari, pulsa Compartir y después «Añadir a pantalla de inicio».')
+      : btn('Instalar 3678%', async () => { ui.installEvt.prompt(); await ui.installEvt.userChoice.catch(() => {}); ui.installEvt = null; render(); }, { cls: 'ghost', ico: 'compartir' })));
+
+  // Cuenta
+  out.push(h('section', { class: 'sec' }, secHead('Cuenta'),
+    h('div', { class: 'actions' },
+      DEMO ? btn('Reiniciar demo', () => openSheet({ type: 'confirm', title: 'Reiniciar la demo', text: 'Se borran todos los datos de prueba de este navegador.', ok: 'Reiniciar', danger: true, run: async () => { api.reset(); S.me = null; await loadAll(); render(); } }), { cls: 'line' })
+        : btn('Cerrar sesión', async () => { await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
+      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus ámbitos, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
+    h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
+      ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
+      : 'Privacidad: el texto de tus registros se envía a la API de Gemini (Google) para puntuarlo. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y el ámbito de tus registros.')));
+  return out;
+}
+
+// ─── Acceso y bienvenida ─────────────────────────────────────────────────────
+function viewAuth() {
+  const mode = ui.authMode;
+  const email = h('input', { type: 'email', id: 'au-email', autocomplete: 'email', required: true, placeholder: 'tu@email.com' });
+  const pass = h('input', { type: 'password', id: 'au-pass', autocomplete: mode === 'up' ? 'new-password' : 'current-password', required: mode !== 'reset', minlength: 6, placeholder: 'Mínimo 6 caracteres' });
+  const showPw = h('button', { type: 'button', class: 'link', style: 'align-self:flex-end;margin-top:-6px', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; showPw.textContent = pass.type === 'password' ? 'Mostrar contraseña' : 'Ocultar contraseña'; } }, 'Mostrar contraseña');
+  const submit = async e => {
+    e.preventDefault();
+    ui.authErr = ''; ui.authMsg = '';
+    const em = email.value.trim(), pw = pass.value;
+    ui.busy.auth = true; render();
+    try {
+      if (mode === 'reset') { await api.recover(em); ui.authMsg = 'Si existe una cuenta con ese email, te hemos enviado un enlace para cambiar la contraseña.'; }
+      else if (mode === 'up') {
+        const r = await api.signUp(em, pw);
+        if (r === 'confirm') ui.authMsg = 'Cuenta creada. Abre el enlace que te hemos enviado por email para activarla y vuelve aquí.';
+        else { await boot(); return; }
+      } else { await api.signIn(em, pw); await boot(); return; }
+    } catch (err) { ui.authErr = err.message || 'No se ha podido completar.'; }
+    finally { ui.busy.auth = false; }
+    render();
+  };
+  return [h('div', { class: 'auth' },
+    h('div', null,
+      h('div', { class: 'auth-mark', 'aria-label': '3678 por ciento' }, '3678', h('span', null, '%')),
+      h('p', { class: 'formula' }, '1,01', h('sup', null, '365'), ' = 37,78', h('br'), 'Un 1% mejor cada día son ', h('b', null, '+3678% en un año'), '.', h('br'), 'Un 1% peor, te deja en el 3%.')),
+    h('form', { class: 'fields', onsubmit: submit },
+      mode !== 'reset' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Modo' },
+        h('button', { type: 'button', 'aria-pressed': mode === 'in' ? 'true' : 'false', onclick: () => { ui.authMode = 'in'; ui.authErr = ''; ui.authMsg = ''; render(); } }, 'Entrar'),
+        h('button', { type: 'button', 'aria-pressed': mode === 'up' ? 'true' : 'false', onclick: () => { ui.authMode = 'up'; ui.authErr = ''; ui.authMsg = ''; render(); } }, 'Crear cuenta')) : h('div', { class: 'sec-title' }, 'Recuperar contraseña'),
+      field('Email', email, 'au-email'),
+      mode !== 'reset' ? [field('Contraseña', pass, 'au-pass'), showPw] : null,
+      ui.authErr ? h('div', { class: 'err', role: 'alert' }, ui.authErr) : null,
+      ui.authMsg ? h('div', { class: 'notice good', role: 'status' }, ui.authMsg) : null,
+      btn(mode === 'in' ? 'Entrar' : mode === 'up' ? 'Crear cuenta' : 'Enviar enlace', null, { type: 'submit', cls: 'block', busy: ui.busy.auth }),
+      h('button', { type: 'button', class: 'link', onclick: () => { ui.authMode = mode === 'reset' ? 'in' : 'reset'; ui.authErr = ''; ui.authMsg = ''; render(); } }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')))];
+}
+
+function viewOnboarding() {
+  if (!S.me) {
+    const nm = h('input', { type: 'text', id: 'ob-name', maxlength: 20, autocomplete: 'nickname', placeholder: 'Ej.: Pablo' });
+    return [h('div', { class: 'auth' },
+      h('div', null, h('div', { class: 'auth-mark', style: 'font-size:56px' }, '3678', h('span', null, '%')), h('p', { class: 'formula' }, 'Primero, ¿cómo te llaman tus amigos?')),
+      h('form', { class: 'fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('Al menos 2 letras'); act('ob', () => api.createProfile(v)).catch(() => {}); } },
+        field('Nombre en la liga', nm, 'ob-name'),
+        btn('Continuar', null, { type: 'submit', cls: 'block', busy: ui.busy.ob })),
+      DEMO ? h('div', { class: 'notice info' }, 'Estás en modo demo: todo se guarda en este navegador. ', h('button', { type: 'button', class: 'link', onclick: async () => { api.seed('Alex'); await loadAll(); render(); window.scrollTo(0, 0); } }, 'Cargar un ejemplo con 4 semanas de datos')) : null)];
+  }
+  const gv = h('span', { class: 'num' }, ui.obGoal + ' XP');
+  return [h('div', { class: 'auth', style: 'justify-content:flex-start' },
+    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus ámbitos'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Cada una trae un hábito diario de ejemplo; podrás cambiarlo todo.')),
+    h('div', { class: 'templates', role: 'group', 'aria-label': 'Ámbitos' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
+    h('div', null, h('label', { for: 'ob-goal' }, 'Mínimo diario para sumar el 1%: ', gv),
+      h('input', { type: 'range', id: 'ob-goal', min: 10, max: 200, step: 5, value: ui.obGoal, oninput: e => { ui.obGoal = Number(e.target.value); gv.textContent = ui.obGoal + ' XP'; } }),
+      h('p', { class: 'small faint', style: 'margin-top:6px' }, '40 XP equivalen a unos 60-90 minutos de esfuerzo real repartido en el día.')),
+    btn('Empezar', () => act('ob2', async () => {
+      if (!ui.obPick.length) throw new AppError('Elige al menos un ámbito.');
+      await api.updateProfile(S.me.username, S.me.color, ui.obGoal);
+      let pos = 0;
+      for (const i of [...ui.obPick].sort((a, b) => a - b)) {
+        const t = TEMPLATES[i];
+        const a = await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
+        for (const [title, xp] of t.habits) await api.saveHabit({ area_id: a.id, title, xp });
+      }
+    }).catch(() => {}), { cls: 'block', busy: ui.busy.ob2, disabled: !ui.obPick.length }))];
+}
+
+// ─── Hojas ───────────────────────────────────────────────────────────────────
+let lastFocus = null;
+function openSheet(sh) { lastFocus = document.activeElement; ui.sheet = sh; renderSheet(); }
+function closeSheet() { ui.sheet = null; renderSheet(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+function renderSheet() {
+  const root = document.getElementById('sheet');
+  const sh = ui.sheet;
+  if (!sh) { root.replaceChildren(); return; }
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword };
+  const content = builders[sh.type](sh);
+  const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
+  root.replaceChildren(h('div', { class: 'scrim', onclick: e => { if (e.target === e.currentTarget && sh.type !== 'password') closeSheet(); } }, panel));
+  const f = panel.querySelector('input,textarea,select') || panel.querySelector('button');
+  if (f) setTimeout(() => f.focus(), 30);
+}
+const head = title => h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title', id: 'sheet-title' }, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: closeSheet }, icon('cerrar')));
+async function sheetRun(key, fn) { try { await act(key, fn); closeSheet(); } catch { renderSheet(); } }
+
+function sheetArea(sh) {
+  const a = sh.area || {};
+  const st = sh.st || (sh.st = { name: a.name || '', icon: a.icon || 'diana', color: a.color != null ? a.color : S.areas.length % 8, goal: a.goal || '', context: a.context || '', del: false });
+  const nm = h('input', { type: 'text', id: 'ar-name', maxlength: 30, value: st.name, placeholder: 'Ej.: Estudios', oninput: e => { st.name = e.target.value; } });
+  const goal = h('textarea', { id: 'ar-goal', rows: 2, maxlength: 300, placeholder: 'Ej.: aprobar las finales de junio con media de 7', oninput: e => { st.goal = e.target.value; } }); goal.value = st.goal;
+  const ctx = h('textarea', { id: 'ar-ctx', rows: 2, maxlength: 400, placeholder: 'Opcional: tu situación, horarios, limitaciones…', oninput: e => { st.context = e.target.value; } }); ctx.value = st.context;
+  const save = () => {
+    if (!st.name.trim()) return toast('Ponle un nombre');
+    sheetRun('area', () => api.saveArea({ id: a.id, name: st.name.trim(), icon: st.icon, color: st.color, goal: st.goal.trim(), context: st.context.trim(), position: a.id ? a.position : S.areas.length }));
+  };
+  return [head(a.id ? 'Editar ámbito' : 'Nuevo ámbito'),
+    h('div', { class: 'fields' },
+      field('Nombre', nm, 'ar-name'),
+      h('div', null, h('span', { class: 'label' }, 'Icono'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Icono' }, AREA_ICONS.map(ic => h('button', { type: 'button', 'aria-label': ic, 'aria-pressed': st.icon === ic ? 'true' : 'false', onclick: () => { st.icon = ic; renderSheet(); } }, icon(ic))))),
+      h('div', null, h('span', { class: 'label' }, 'Color'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Color' }, PALETTE.map((c, i) => h('button', { type: 'button', class: 'sw', vars: { '--c': c }, 'aria-label': 'Color ' + (i + 1), 'aria-pressed': st.color === i ? 'true' : 'false', onclick: () => { st.color = i; renderSheet(); } })))),
+      field('Objetivo a largo plazo', goal, 'ar-goal'),
+      field('Contexto para la IA', ctx, 'ar-ctx')),
+    st.del ? h('div', { class: 'fields' }, h('div', { class: 'notice bad' }, 'Se borran el ámbito, sus hábitos, sus misiones y toda su XP. Tu índice y tu posición en la liga pueden bajar. No se puede deshacer.'),
+      h('div', { class: 'actions' }, btn('Sí, borrar', () => sheetRun('adel', () => api.deleteArea(a.id)), { cls: 'danger', busy: ui.busy.adel }), btn('Cancelar', () => { st.del = false; renderSheet(); }, { cls: 'ghost' })))
+      : h('div', { class: 'actions' }, btn(a.id ? 'Guardar' : 'Crear ámbito', save, { busy: ui.busy.area }), a.id ? btn('Borrar', () => { st.del = true; renderSheet(); }, { cls: 'line' }) : null)];
+}
+
+function sheetHabit(sh) {
+  const x = sh.habit || {};
+  if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero un ámbito', null, btn('Crear ámbito', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
+  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id });
+  const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
+  const sel = h('select', { id: 'hb-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
+  const xv = h('span', { class: 'num' }, st.xp + ' XP');
+  const xr = h('input', { type: 'range', id: 'hb-xp', min: 5, max: 40, step: 5, value: st.xp, oninput: e => { st.xp = Number(e.target.value); xv.textContent = st.xp + ' XP'; } });
+  return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
+    h('div', { class: 'fields' }, field('Qué harás cada día', tt, 'hb-title'), field('Ámbito', sel, 'hb-area'),
+      h('div', null, h('label', { for: 'hb-xp' }, 'XP por día: ', xv), xr, h('p', { class: 'small faint', style: 'margin-top:6px' }, '5 un gesto de minutos · 15 media hora · 25-40 una hora o más de esfuerzo.'))),
+    h('div', { class: 'actions' },
+      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp })); }, { busy: ui.busy.hab }),
+      x.id ? btn('Archivar', () => sheetRun('harch', () => api.archiveHabit(x.id)), { cls: 'line', busy: ui.busy.harch }) : null)];
+}
+
+function sheetManual(sh) {
+  if (!S.areas.length) return [head('Registrar sin IA'), emptyBox('Crea primero un ámbito')];
+  const st = sh.st || (sh.st = { text: sh.text || '', area: S.areas[0].id, min: 30 });
+  const tt = h('textarea', { id: 'mn-text', rows: 3, maxlength: 600, oninput: e => { st.text = e.target.value; } }); tt.value = st.text;
+  const sel = h('select', { id: 'mn-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
+  const xpOf = m => Math.min(30, Math.max(5, Math.round(m / 4)));
+  const mv = h('span', { class: 'num' }, st.min + ' min → ' + xpOf(st.min) + ' XP');
+  const mr = h('input', { type: 'range', id: 'mn-min', min: 5, max: 180, step: 5, value: st.min, oninput: e => { st.min = Number(e.target.value); mv.textContent = st.min + ' min → ' + xpOf(st.min) + ' XP'; } });
+  return [head('Registrar sin IA'),
+    h('div', { class: 'fields' }, field('Qué has hecho', tt, 'mn-text'), field('Ámbito', sel, 'mn-area'),
+      h('div', null, h('label', { for: 'mn-min' }, 'Tiempo dedicado: ', mv), mr, h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Sin IA la XP sale solo del tiempo, con un máximo de 30 XP.'))),
+    btn('Registrar', () => sheetRun('man', async () => { await api.manualEntry(st.area, st.text.trim(), st.min); ui.draft = ''; store.del('p3678_draft'); ui.result = null; toast('+' + xpOf(st.min) + ' XP registrados'); }), { cls: 'block', busy: ui.busy.man })];
+}
+
+function sheetMission(sh) {
+  const st = sh.st || (sh.st = { title: '', kind: 'semanal', area: sh.area || (S.areas[0] && S.areas[0].id) });
+  const tt = h('input', { type: 'text', id: 'ms-title', maxlength: 120, placeholder: 'Ej.: Terminar el tema 6', oninput: e => { st.title = e.target.value; } }); tt.value = st.title;
+  const sel = h('select', { id: 'ms-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
+  const xp = { diaria: 10, semanal: 30, reto: 60 };
+  return [head('Nueva misión'),
+    h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Ámbito', sel, 'ms-area'),
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP'))))),
+    btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim())); }, { cls: 'block', busy: ui.busy.ms })];
+}
+
+function sheetConfirm(sh) {
+  const st = sh.st || (sh.st = { typed: '' });
+  const inp = sh.require ? h('input', { type: 'text', id: 'cf-req', autocomplete: 'off', oninput: e => { st.typed = e.target.value; okB.disabled = st.typed.trim() !== sh.require; } }) : null;
+  const okB = btn(sh.ok, () => sheetRun('cf', sh.run), { cls: sh.danger ? 'danger' : '', busy: ui.busy.cf, disabled: !!sh.require && st.typed.trim() !== sh.require });
+  return [head(sh.title), h('p', { class: 'muted' }, sh.text), inp ? field('Escribe ' + sh.require, inp, 'cf-req') : null, h('div', { class: 'actions' }, btn('Cancelar', closeSheet, { cls: 'ghost' }), okB)];
+}
+function sheetLevel(sh) {
+  return [h('span', { class: 'mono-label', id: 'sheet-title' }, 'Subes de nivel'), h('div', { class: 'big num' }, sh.level), h('div', { class: 'panel-title' }, rankOf(sh.level)),
+    h('p', { class: 'muted' }, 'Cada nivel cuesta más que el anterior. Lo que cuenta es volver mañana.'), btn('Seguir', closeSheet, { cls: 'block' })];
+}
+function sheetLeagueAdd() {
+  const name = h('input', { type: 'text', id: 'la-name', maxlength: 30, placeholder: 'Nombre de la nueva liga' });
+  const code = h('input', { type: 'text', id: 'la-code', maxlength: 8, placeholder: 'Código', style: 'font-family:var(--f-mono);letter-spacing:.12em' });
+  return [head('Otra liga'),
+    h('form', { class: 'fields', onsubmit: e => { e.preventDefault(); const v = name.value.trim(); if (v.length < 2) return toast('Nombre de al menos 2 letras'); sheetRun('lg', async () => { const l = await api.createLeague(v); S.leagueId = l.id; store.set('p3678_league', l.id); S.league = null; }); } },
+      field('Crear una liga', name, 'la-name'), btn('Crear', null, { type: 'submit', busy: ui.busy.lg })),
+    h('form', { class: 'fields', onsubmit: e => { e.preventDefault(); closeSheet(); joinByCode(code.value); } },
+      field('O unirme con un código', code, 'la-code'), btn('Unirme', null, { type: 'submit', cls: 'ghost' }))];
+}
+function sheetJoin(sh) {
+  return [head('Invitación a una liga'), h('p', { class: 'muted' }, 'Te han invitado con el código ', h('b', { class: 'num' }, sh.code), '. Si te unes, el resto verá tu XP del mes, tu índice y tu racha.'),
+    h('div', { class: 'actions' }, btn('Ahora no', closeSheet, { cls: 'ghost' }), btn('Unirme', () => { closeSheet(); joinByCode(sh.code); }))];
+}
+function sheetPassword() {
+  const pw = h('input', { type: 'password', id: 'np-pass', minlength: 6, autocomplete: 'new-password', placeholder: 'Mínimo 6 caracteres' });
+  return [head('Nueva contraseña'),
+    h('form', { class: 'fields', onsubmit: e => { e.preventDefault(); if (pw.value.length < 6) return toast('Mínimo 6 caracteres'); sheetRun('np', async () => { await api.setPassword(pw.value); toast('Contraseña cambiada'); }); } },
+      field('Contraseña', pw, 'np-pass'), btn('Guardar', null, { type: 'submit', cls: 'block', busy: ui.busy.np }))];
+}
+
+// ─── Acciones ────────────────────────────────────────────────────────────────
+async function toggleHabit(hb, ev) {
+  // Respuesta inmediata: se pinta el cambio antes de que conteste el servidor
+  const done = habitDone(hb.id);
+  const t = dk();
+  const before = { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
+  if (!done) {
+    if ((S.days[t] || 0) + 1 > DAY_CAP) return toast(ERR.tope_diario);
+    S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: hb.xp, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
+    S.days[t] = (S.days[t] || 0) + hb.xp;
+    popXp(ev, hb.xp);
+  } else {
+    S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
+    S.days[t] = Math.max(0, (S.days[t] || 0) - hb.xp);
+  }
+  render();
+  try { await act('h' + hb.id, () => api.toggleHabit(hb.id), { before }); } catch { await quiet(loadAll()); render(); }
+}
+async function submitLog() {
+  const text = ui.draft.trim();
+  if (text.length < 3 || ui.busy.log) return;
+  try {
+    const r = await act('log', () => api.ia('registro', { text }));
+    ui.result = r;
+    if (r.items.length) { ui.draft = ''; store.del('p3678_draft'); }
+    render();
+  } catch (e) {
+    if (e instanceof AppError && /IA/.test(e.message)) openSheet({ type: 'manual', text });
+  }
+}
+async function joinByCode(raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  if (code.length < 4) return toast('Escribe el código completo');
+  try {
+    const l = await act('join', () => api.joinLeague(code));
+    S.leagueId = l.id; store.set('p3678_league', l.id); S.league = null;
+    await quiet(loadLeague()); goTab('liga'); toast('Te has unido a ' + l.name);
+  } catch { /* ya avisado */ }
+}
+function goTab(t) {
+  ui.tab = t; store.set('p3678_tab', t);
+  render();
+  window.scrollTo(0, 0);
+  if (t === 'liga' && S.leagueId) quiet(loadLeague().then(render));
+}
+
+// ─── Render ──────────────────────────────────────────────────────────────────
+function render() {
+  const main = document.getElementById('main');
+  const top = document.getElementById('top'), nav = document.getElementById('nav');
+  const signedIn = api.hasSession();
+  const ready = signedIn && S.loaded && S.me && S.areas.length;
+  top.hidden = !ready; nav.hidden = !ready;
+  document.getElementById('banner').replaceChildren(ready && DEMO ? h('div', { class: 'banner' }, h('b', null, 'Modo demo.'), ' Los datos se guardan solo en este navegador y la IA está simulada.') : '');
+  let nodes;
+  if (!signedIn) nodes = viewAuth();
+  else if (!S.loaded) nodes = skeleton();
+  else if (!S.me || !S.areas.length) nodes = viewOnboarding();
+  else {
+    const me = document.getElementById('go-me');
+    me.textContent = initial(S.me.username); me.style.setProperty('--pc', color(S.me.color));
+    nav.replaceChildren(h('div', { class: 'nav-in' }, TABS.map(([id, label, ic]) => h('button', { type: 'button', 'aria-current': ui.tab === id ? 'page' : null, onclick: () => goTab(id) }, h('span', { class: 'ico' }, icon(ic)), label))));
+    nodes = { hoy: viewHoy, misiones: viewMisiones, liga: viewLiga, ambitos: viewAmbitos, tu: viewTu }[ui.tab]();
+  }
+  // Conserva el foco y el texto del campo activo entre renders
+  const active = document.activeElement && document.activeElement.id;
+  const sel = active && document.activeElement.selectionStart;
+  main.replaceChildren(...[].concat(nodes).flat().filter(Boolean));
+  if (active) { const el = document.getElementById(active); if (el && el !== document.activeElement && main.contains(el)) { el.focus(); try { if (sel != null) el.setSelectionRange(sel, sel); } catch { /* no aplica */ } } }
+  paintSync();
+}
+
+// ─── Arranque ────────────────────────────────────────────────────────────────
+function onSessionLost() { S.loaded = false; S.me = null; render(); }
+async function boot() {
+  render();
+  if (!api.hasSession()) return;
+  try { await loadAll(); }
+  catch (e) {
+    document.getElementById('main').replaceChildren(h('div', { class: 'auth' }, emptyBox('No se ha podido cargar', e.message || ERR.red, btn('Reintentar', boot))));
+    return;
+  }
+  if (S.leagueId) quiet(loadLeague().then(render));
+  render();
+  const pending = sessionStorage.getItem('p3678_join');
+  if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
+}
+
+document.getElementById('go-home').addEventListener('click', () => goTab('hoy'));
+document.getElementById('go-me').addEventListener('click', () => goTab('tu'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
+window.addEventListener('online', paintSync);
+window.addEventListener('offline', paintSync);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.installEvt = e; });
+// Al volver a la app tras un rato, se refrescan los datos (otro móvil, cambio de día, la liga)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S.loaded && Date.now() - ui.lastLoad > 30000) quiet(loadAll().then(() => S.leagueId ? loadLeague() : null).then(render));
+});
+setInterval(() => { if (document.visibilityState === 'visible' && ui.tab === 'liga' && S.leagueId) quiet(loadLeague().then(render)); }, 60000);
+
+// Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
+const params = new URLSearchParams(location.search);
+if (params.get('liga')) { sessionStorage.setItem('p3678_join', params.get('liga').toUpperCase().slice(0, 8)); history.replaceState(null, '', location.pathname); }
+if (!DEMO && location.hash.includes('access_token')) {
+  const type = api.adoptRecovery(location.hash);
+  history.replaceState(null, '', location.pathname);
+  if (type === 'recovery') setTimeout(() => openSheet({ type: 'password' }), 400);
+}
+if (!DEMO && location.hash.includes('error_description')) {
+  const q = new URLSearchParams(location.hash.slice(1));
+  ui.authErr = 'El enlace no es válido o ha caducado. ' + (q.get('error_description') || '');
+  history.replaceState(null, '', location.pathname);
+}
+ui.tab = store.get('p3678_tab', 'hoy');
+if (!TABS.some(t => t[0] === ui.tab)) ui.tab = 'hoy';
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+boot();
+})();

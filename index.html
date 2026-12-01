@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<!-- CSP: la página solo habla con este sitio, con Supabase y con Google Fonts. Nada de scripts externos. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.supabase.co; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>3678%</title>
+<meta name="description" content="Un 1% mejor cada día son +3678% en un año. Hábitos, misiones con IA y una liga mensual con tus amigos.">
+<meta name="theme-color" content="#EDEFEA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0C0F0D" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="3678%">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Martian+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=5">
+</head>
+<body>
+<div id="app">
+  <header id="top" class="top" hidden>
+    <button class="wordmark" id="go-home" type="button" aria-label="Ir a Hoy">3678<span>%</span></button>
+    <div class="top-right">
+      <span id="sync" class="sync" role="status" aria-live="polite"></span>
+      <button id="go-me" class="me-btn" type="button" aria-label="Tu perfil"></button>
+    </div>
+  </header>
+  <div id="banner"></div>
+  <main id="main" tabindex="-1"></main>
+  <nav id="nav" class="nav" hidden aria-label="Secciones"></nav>
+</div>
+<div id="sheet"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript>3678% necesita JavaScript.</noscript>
+<script src="config.js?v=1"></script>
+<script src="app.js?v=8"></script>
+</body>
+</html>

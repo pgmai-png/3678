@@ -1,0 +1,3 @@
+# Solo lo necesario para desplegar la función. La sesión del usuario se comprueba también dentro.
+[functions.ia]
+verify_jwt = true
