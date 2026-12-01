@@ -505,9 +505,8 @@ body.sheet-open{overflow:hidden}
 .area-card:active{transform:scale(0.99)}
 .area-card .card-name{transition:color .18s var(--ease)}
 .area-arr{color:var(--t3);font:600 18px/1 var(--f-body);margin-left:-2px;transition:transform .18s var(--ease),color .18s var(--ease)}
-button.radar-readout{width:100%;text-align:left;cursor:pointer;transition:background-color .18s var(--ease),border-color .18s var(--ease),transform .14s var(--ease)}
-button.radar-readout:active{transform:scale(0.99)}
-.radar-go{color:#8DC6FF;font-weight:600}
+.area-detail-hero{background:radial-gradient(95% 110% at 95% 0%,color-mix(in srgb,var(--c) 18%,transparent) 0%,transparent 62%),var(--s1);border-top:2px solid color-mix(in srgb,var(--c) 65%,var(--line));border-radius:24px;padding:18px;gap:12px}
+.area-detail-title{font:900 26px/1.08 var(--f-display);font-variation-settings:"wdth" 110;letter-spacing:-.03em;overflow-wrap:anywhere;text-wrap:balance}
 .back-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:99px;border:1px solid var(--line);background:var(--s1);color:var(--t2);font:600 13px var(--f-body);transition:background-color .18s var(--ease),color .18s var(--ease),border-color .18s var(--ease),transform .14s var(--ease)}
 .back-btn:active{transform:scale(0.96)}
 button.board{transition:transform .18s var(--ease),border-color .2s}
@@ -515,11 +514,10 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
   button.board:hover,.area-card:hover{transform:translateY(-2px);border-color:var(--line2)}
   .area-card:hover .card-name{color:var(--accent)}
   .area-card:hover .area-arr{transform:translateX(3px);color:var(--t1)}
-  button.radar-readout:hover{background:rgba(255,255,255,.1);border-color:rgba(165,192,255,.3)}
   .back-btn:hover{background:var(--s2);border-color:var(--line2);color:var(--t1);transform:translateY(-2px)}
   .btn:not(:disabled):hover,.link:hover,.kudo:hover,.templates button:hover{transform:translateY(-2px)}
 }
 @media (prefers-reduced-motion:reduce){
   main.enter>*,.radar .now,.panel,.scrim,.pop,.cv-up,.cv-down{animation:none!important;transform:none!important}
-  button.board:hover,.area-card:hover,.area-card:active,.area-card:hover .area-arr,button.radar-readout:active,.back-btn:hover,.back-btn:active,.btn:hover,.btn:active,.link:hover,.link:active,.kudo:hover,.kudo:active,.ach div:hover,.templates button:hover,.templates button:active{transform:none!important}
+  button.board:hover,.area-card:hover,.area-card:active,.area-card:hover .area-arr,.back-btn:hover,.back-btn:active,.btn:hover,.btn:active,.link:hover,.link:active,.kudo:hover,.kudo:active,.ach div:hover,.templates button:hover,.templates button:active{transform:none!important}
 }

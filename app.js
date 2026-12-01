@@ -639,7 +639,7 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
   ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
@@ -931,10 +931,6 @@ function viewHoy() {
         h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('A mano', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
     resultCards()));
 
-  // Misiones de hoy
-  const dueToday = S.missions.filter(m => m.status === 'activa' && m.expires_on === dk() && areaById(m.area_id));
-  if (dueToday.length) out.push(h('section', { class: 'sec' }, secHead('Caducan hoy', h('button', { class: 'link', type: 'button', onclick: () => goTab('misiones') }, 'Ver todas')), h('div', { class: 'list' }, dueToday.map(missionRow))));
-
   // Liga
   out.push(leagueTeaser());
   return out;
@@ -1010,25 +1006,39 @@ function viewMisiones() {
   const genArea = ui.misArea !== 'all' ? areaById(ui.misArea) : S.areas[0];
   const areaCats = ui.misArea !== 'all' && genArea && Array.isArray(genArea.categories) ? genArea.categories : [];
   if (ui.misCat !== 'all' && ui.misCat !== '__none__' && !areaCats.includes(ui.misCat)) ui.misCat = 'all';
+  const filteredArea = ui.misArea !== 'all' ? genArea : null;
   const active = S.missions.filter(m => {
     if (m.status !== 'activa' || m.expires_on < t || !areaById(m.area_id)) return false;
-    if (ui.misArea !== 'all' && m.area_id !== ui.misArea) return false;
+    if (filteredArea && m.area_id !== filteredArea.id) return false;
     if (ui.misCat === '__none__') return !m.category;
     if (ui.misCat !== 'all') return m.category === ui.misCat;
     return true;
   });
-  const done = S.missions.filter(m => m.status === 'hecha').slice(0, 12);
+  const done = S.missions.filter(m => m.status === 'hecha' && (!filteredArea || m.area_id === filteredArea.id)).slice(0, 12);
   const selectedCat = ui.misCat !== 'all' && ui.misCat !== '__none__' ? ui.misCat : '';
-  const filteredArea = ui.misArea !== 'all' ? genArea : null;
-  const out = [
-    h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Volver a Ámbitos'),
-    h('div', null,
-      h('h1', { class: 'page-title' }, filteredArea ? filteredArea.name : 'Misiones'),
-      h('p', { class: 'page-sub' }, filteredArea ? 'Misiones de este ámbito. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.' : 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.'))
-  ];
-  out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por ámbito' },
-    h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
-    S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
+  const out = [];
+  if (filteredArea) {
+    const x = axp(filteredArea.id), li = levelInfo(x.xp, 25);
+    out.push(h('section', { class: 'card area-detail-hero', vars: { '--c': color(filteredArea.color) } },
+      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Ámbitos'),
+      h('div', { class: 'card-head' },
+        aico(filteredArea, true),
+        h('div', { style: 'flex:1;min-width:0' },
+          h('h1', { class: 'area-detail-title' }, filteredArea.name),
+          h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta sem.')),
+        h('span', { class: 'lv' }, 'Nv ' + li.level)),
+      bar(li.pct, color(filteredArea.color), 'adet' + filteredArea.id),
+      filteredArea.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), filteredArea.goal) : null));
+  } else {
+    out.push(
+      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Ámbitos'),
+      h('div', null,
+        h('h1', { class: 'page-title' }, 'Misiones'),
+        h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.')));
+    out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por ámbito' },
+      h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
+      S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
+  }
   if (areaCats.length) {
     out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por categoría' },
       h('button', { type: 'button', 'aria-pressed': ui.misCat === 'all' ? 'true' : 'false', onclick: () => { ui.misCat = 'all'; render(); } }, 'Todas las categorías'),
@@ -1227,26 +1237,25 @@ function radarCard() {
   svg.append(s('polygon', { class: 'prev', points: poly(infos.map(o => o.prev)) }));
   svg.append(s('polygon', { class: 'now', points: poly(infos.map(o => o.val)) }));
 
-  let current = [...infos].sort((a, b) => b.x.xp - a.x.xp)[0];
-  const readout = h('button', { type: 'button', class: 'radar-readout', 'aria-live': 'polite', onclick: () => { ui.misArea = current.a.id; ui.misCat = 'all'; goTab('misiones'); } });
+  const readout = h('div', { class: 'radar-readout', 'aria-live': 'polite' });
   const showInfo = o => {
-    current = o;
     readout.replaceChildren(
       h('span', { style: 'display:inline-flex;align-items:center;gap:8px' }, h('span', { class: 'dot-c', vars: { '--c': color(o.a.color) } }), h('b', null, o.a.name), h('span', null, 'Nv ' + o.li.level)),
-      h('span', { style: 'display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap' }, nf0.format(o.x.xp) + ' XP · ', h('span', { class: o.x.xp7 ? 'up' : '' }, '+' + o.x.xp7 + ' esta sem.'), h('span', { class: 'radar-go' }, 'Misiones →')));
+      h('span', null, nf0.format(o.x.xp) + ' XP · ', h('span', { class: o.x.xp7 ? 'up' : '' }, '+' + o.x.xp7 + ' esta sem.')));
   };
-  showInfo(current);
+  showInfo([...infos].sort((a, b) => b.x.xp - a.x.xp)[0]);
 
   // Nodos luminosos por ámbito y etiquetas con nivel
   infos.forEach((o, i) => {
     const p = pt(i, Math.max(0.14, o.val) / max * R);
     const c = color(o.a.color);
-    const node = s('g', { class: 'node', tabindex: 0, role: 'button', 'aria-label': `${o.a.name}, nivel ${o.li.level}, ${o.x.xp} XP` },
+    const node = s('g', { class: 'node', tabindex: 0, role: 'button', 'aria-label': `${o.a.name}, nivel ${o.li.level}, ${o.x.xp} XP. Abrir misiones` },
       s('circle', { class: 'node-ring', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 10, fill: c, 'fill-opacity': '.28' }),
       s('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 5.2, fill: c, stroke: '#FFFFFF', 'stroke-width': 1.8 }));
-    node.addEventListener('click', () => showInfo(o));
+    node.addEventListener('click', () => openAreaMissions(o.a.id, node));
     node.addEventListener('mouseenter', () => showInfo(o));
-    node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showInfo(o); } });
+    node.addEventListener('focus', () => showInfo(o));
+    node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAreaMissions(o.a.id, node); } });
     svg.append(node);
 
     const l = pt(i, R + 24);
@@ -1255,8 +1264,10 @@ function radarCard() {
     const name = o.a.name.length > 13 ? o.a.name.slice(0, 12) + '…' : o.a.name;
     const lbl = s('text', { class: 'lbl', x: l[0].toFixed(1), y: (l[1] + dy).toFixed(1), 'text-anchor': anchor, style: 'cursor:pointer' }, name);
     const sub = s('text', { class: 'lbl-sub', x: l[0].toFixed(1), y: (l[1] + dy + 14).toFixed(1), 'text-anchor': anchor, style: 'cursor:pointer' }, 'Nv ' + o.li.level + (o.x.xp7 ? ' · +' + o.x.xp7 : ''));
-    lbl.addEventListener('click', () => showInfo(o));
-    sub.addEventListener('click', () => showInfo(o));
+    lbl.addEventListener('mouseenter', () => showInfo(o));
+    sub.addEventListener('mouseenter', () => showInfo(o));
+    lbl.addEventListener('click', () => openAreaMissions(o.a.id, node));
+    sub.addEventListener('click', () => openAreaMissions(o.a.id, node));
     svg.append(lbl, sub);
   });
 
@@ -1279,19 +1290,18 @@ function viewAmbitos() {
     const x = axp(a.id), li = levelInfo(x.xp, 25);
     const habits = S.habits.filter(hb => hb.area_id === a.id);
     const activeCount = S.missions.filter(m => m.status === 'activa' && m.expires_on >= today && m.area_id === a.id).length;
-    const openMissions = () => { ui.misArea = a.id; ui.misCat = 'all'; goTab('misiones'); };
-    out.push(h('section', {
+    const cardEl = h('section', {
       class: 'card area-card',
       tabindex: 0,
-      onclick: e => { if (e.target.closest('button,a,input,select,textarea')) return; openMissions(); },
-      onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openMissions(); } }
+      onclick: e => { if (e.target.closest('button,a,input,select,textarea')) return; openAreaMissions(a.id, cardEl); },
+      onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openAreaMissions(a.id, cardEl); } }
     },
       h('div', { class: 'card-head' }, aico(a, true), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, a.name), h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta sem.' + (activeCount ? ' · ' + activeCount + (activeCount === 1 ? ' misión' : ' misiones') : ''))), h('span', { class: 'lv' }, 'Nv ' + li.level), h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: () => openSheet({ type: 'area', area: a }) }, icon('editar'))),
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
       Array.isArray(a.categories) && a.categories.length ? h('div', { class: 'cat-chips' },
-        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => { ui.misArea = a.id; ui.misCat = c; goTab('misiones'); } }, c))) : null,
+        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => openAreaMissions(a.id, cardEl, c) }, c))) : null,
       h('div', { class: 'habit-list' },
         habits.map(hb => {
           const w7 = addDays(dk(), -6);
@@ -1302,7 +1312,8 @@ function viewAmbitos() {
         }),
         h('div', { class: 'actions', style: 'margin-top:4px' },
           btn('Hábito', () => openSheet({ type: 'habit', area: a.id }), { cls: 'sm line', ico: 'mas' }),
-          btn('Sugerir con IA', () => act('sug' + a.id, () => api.ia('habitos', { area_id: a.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: a.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + a.id] })))));
+          btn('Sugerir con IA', () => act('sug' + a.id, () => api.ia('habitos', { area_id: a.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: a.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + a.id] }))));
+    out.push(cardEl);
   }
   // Historial
   const q = ui.diarioQuery.trim().toLowerCase();
@@ -1903,10 +1914,16 @@ async function joinByCode(raw) {
     await quiet(loadLeague()); goTab('liga'); toast('Te has unido a ' + l.name);
   } catch { /* ya avisado */ }
 }
+function openAreaMissions(areaId, sourceEl, cat = 'all') {
+  ui.expandFrom = sourceEl ? sourceEl.getBoundingClientRect() : null;
+  ui.misArea = areaId;
+  ui.misCat = cat;
+  goTab('misiones');
+}
 function goTab(t) {
-  ui.enter = ui.tab !== t; ui.tab = t; store.set('p3678_tab', t);
-  render();
+  ui.enter = ui.tab !== t && !ui.expandFrom; ui.tab = t; store.set('p3678_tab', t);
   window.scrollTo(0, 0);
+  render();
   if (t === 'liga' && S.leagueId) quiet(loadLeague().then(render));
 }
 
@@ -1933,6 +1950,28 @@ function render() {
   const active = document.activeElement && document.activeElement.id;
   const sel = active && document.activeElement.selectionStart;
   main.replaceChildren(...[].concat(nodes).flat().filter(Boolean));
+  if (ui.expandFrom) {
+    const from = ui.expandFrom; ui.expandFrom = null;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const hero = main.querySelector('.area-detail-hero');
+      if (hero && hero.animate) {
+        const to = hero.getBoundingClientRect();
+        const dx = from.left - to.left, dy = from.top - to.top;
+        const sx = clamp(from.width / (to.width || 1), 0.35, 1), sy = clamp(from.height / (to.height || 1), 0.35, 1);
+        hero.animate([
+          { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0.78 },
+          { transformOrigin: 'top left', transform: 'none', opacity: 1 }
+        ], { duration: 340, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+        const children = [...main.children];
+        children.slice(children.indexOf(hero) + 1).forEach((el, idx) => {
+          el.animate([
+            { transform: 'translateY(14px) scale(0.985)', opacity: 0 },
+            { transform: 'none', opacity: 1 }
+          ], { duration: 260, delay: 60 + idx * 35, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'both' });
+        });
+      }
+    }
+  }
   if (ui.enter) { ui.enter = false; main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); setTimeout(() => main.classList.remove('enter'), 600); }
   if (active) { const el = document.getElementById(active); if (el && el !== document.activeElement && main.contains(el)) { el.focus(); try { if (sel != null) el.setSelectionRange(sel, sel); } catch { /* no aplica */ } } }
   paintSync();
