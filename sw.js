@@ -2,9 +2,9 @@
 // Caché del shell con estrategia network-first: con red siempre se sirve lo último;
 // sin red (o si tarda más de 4 s y hay copia exacta), la copia guardada.
 // Solo intercepta GET del propio sitio dentro de su ámbito. Supabase y las fuentes van directas.
-const CACHE = 'p3678-shell-v13';
+const CACHE = 'p3678-shell-v14';
 const SCOPE = self.registration.scope;
-const PRECACHE = ['./', 'index.html', 'styles.css?v=22', 'app.js?v=22', 'config.js?v=2', 'manifest.json', 'icon.svg?v=3', 'icon-192.png'];
+const PRECACHE = ['./', 'index.html', 'styles.css?v=22', 'app.js?v=23', 'config.js?v=2', 'manifest.json', 'icon.svg?v=3', 'icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -26,7 +26,7 @@ self.addEventListener('fetch', e => {
 });
 
 function networkFirst(req) {
-  const net = fetch(req).then(res => {
+  const net = fetch(req, { cache: 'no-cache' }).then(res => {
     if (res && res.ok) {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});

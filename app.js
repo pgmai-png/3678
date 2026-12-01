@@ -2027,6 +2027,10 @@ if (!DEMO && location.hash.includes('error_description')) {
 }
 ui.tab = store.get('p3678_tab', 'hoy');
 if (!TABS.some(t => t[0] === ui.tab)) ui.tab = 'hoy';
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const hadCtrl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl) location.reload(); });
+}
 boot();
 })();
