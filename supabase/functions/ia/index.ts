@@ -1,7 +1,8 @@
 // 3678% · Edge Function «ia»
-// Puntúa registros, genera misiones y redacta el informe semanal con Gemini (tier gratuito).
-// La clave GEMINI_API_KEY vive solo aquí (secreto de Supabase). La XP la escriben funciones SQL
-// (ia_award, ia_add_mission) que vuelven a acotar los valores: el modelo nunca decide más de lo permitido.
+// Puntúa registros, genera misiones y redacta el informe semanal con IA gratuita.
+// Prueba los proveedores en cadena (por defecto Groq → Gemini → OpenRouter :free → DeepSeek) y usa los que
+// tengan clave configurada. Las claves viven solo aquí, como secretos de Supabase. La XP la escriben funciones
+// SQL (ia_award, ia_add_mission) que vuelven a acotar los valores: el modelo nunca decide más de lo permitido.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const CORS = {
@@ -10,8 +11,7 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const DAILY_AI_CALLS = 25; // por persona y día: protege la cuota gratuita compartida
-const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
-const KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
+const env = (k: string) => Deno.env.get(k) ?? "";
 
 class HttpError extends Error {
   constructor(public status: number, public code: string) { super(code); }
@@ -19,57 +19,150 @@ class HttpError extends Error {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-// ─── Gemini ────────────────────────────────────────────────────────────────────
-// Orden de preferencia: GEMINI_MODEL si existe; luego los Flash-Lite y Flash estables más nuevos.
-let modelCache: { at: number; list: string[] } | null = null;
+// ─── Proveedores ───────────────────────────────────────────────────────────────
+// Cada uno sabe listar sus modelos y llamar a uno. Los nombres de modelo cambian a menudo, por eso se
+// descubren en vivo (caché de 6 h) y se ordenan por preferencia. <PROVEEDOR>_MODEL fija uno concreto.
+type Provider = {
+  id: string;
+  models: () => Promise<string[]>;
+  call: (model: string, prompt: string) => Promise<Response>;
+  // deno-lint-ignore no-explicit-any
+  text: (data: any) => string;
+};
+// Fallo de un modelo (cuota, retirado, caído) → siguiente modelo; clave rechazada → siguiente proveedor
+class SkipModel extends Error {}
+class SkipProvider extends Error {}
 
-async function candidateModels(): Promise<string[]> {
-  const pinned = Deno.env.get("GEMINI_MODEL");
-  if (modelCache && Date.now() - modelCache.at < 6 * 3600_000) return modelCache.list;
+const cache = new Map<string, { at: number; list: string[] }>();
+async function discover(id: string, pinned: string, fetchList: () => Promise<string[]>, rank: (m: string) => number, fallback: string[]) {
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.list;
   let found: string[] = [];
-  try {
-    const r = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { "x-goog-api-key": KEY } });
-    if (r.ok) {
-      const data = await r.json();
-      found = (data.models ?? [])
-        .filter((m: { name: string; supportedGenerationMethods?: string[] }) =>
-          (m.supportedGenerationMethods ?? []).includes("generateContent") &&
-          /gemini-[\d.]+-flash/.test(m.name) && !/(image|tts|audio|live|thinking|embedding)/.test(m.name))
-        .map((m: { name: string }) => m.name.replace(/^models\//, ""));
-    }
-  } catch { /* sin lista: se usa la fijada o la de reserva */ }
-  const ver = (n: string) => parseFloat((n.match(/gemini-([\d.]+)/) ?? [])[1] ?? "0");
-  const rank = (n: string) =>
-    (n.includes("flash-lite") ? 0 : 10) + (/(preview|exp)/.test(n) ? 5 : 0) + (/-\d{3}$/.test(n) ? 1 : 0);
-  found.sort((a, b) => rank(a) - rank(b) || ver(b) - ver(a));
-  const list = [...new Set([...(pinned ? [pinned] : []), ...found, "gemini-flash-lite-latest", "gemini-flash-latest"])].slice(0, 5);
-  modelCache = { at: Date.now(), list };
+  try { found = (await fetchList()).filter((m) => rank(m) < 100); } catch { /* sin lista: reserva */ }
+  found.sort((a, b) => rank(a) - rank(b));
+  const list = [...new Set([...(pinned ? [pinned] : []), ...found, ...fallback])].slice(0, 3);
+  cache.set(id, { at: Date.now(), list });
   return list;
 }
+// Patrones en orden de preferencia: el índice del primero que encaja es el rango (100 = descartado)
+const byPatterns = (prefer: RegExp[], exclude: RegExp) => (m: string) => {
+  if (exclude.test(m)) return 100;
+  const i = prefer.findIndex((p) => p.test(m));
+  return i < 0 ? 100 : i;
+};
 
-async function askGemini(prompt: string): Promise<Record<string, unknown>> {
-  if (!KEY) throw new HttpError(503, "ia_sin_configurar");
-  let lastStatus = 0;
-  for (const model of await candidateModels()) {
-    const r = await fetch(`${GEMINI}/models/${model}:generateContent`, {
+// Formato compatible con OpenAI (Groq, OpenRouter, DeepSeek)
+function openAICompat(id: string, base: string, key: string, opts: {
+  pinned: string; rank: (m: string) => number; fallback: string[]; extraHeaders?: Record<string, string>;
+}): Provider {
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...(opts.extraHeaders ?? {}) };
+  return {
+    id,
+    models: () => discover(id, opts.pinned, async () => {
+      const r = await fetch(base + "/models", { headers });
+      if (!r.ok) return [];
+      const d = await r.json();
+      return (d.data ?? []).map((m: { id: string }) => m.id);
+    }, opts.rank, opts.fallback),
+    call: (model, prompt) => fetch(base + "/chat/completions", {
+      method: "POST", headers,
+      body: JSON.stringify({
+        model, temperature: 0.4, max_tokens: 2000, response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: "Respondes siempre con un único objeto JSON válido, sin texto alrededor." },
+          { role: "user", content: prompt },
+        ],
+      }),
+    }),
+    text: (d) => d?.choices?.[0]?.message?.content ?? "",
+  };
+}
+
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
+const geminiVer = (n: string) => parseFloat((n.match(/gemini-([\d.]+)/) ?? [])[1] ?? "0");
+function gemini(key: string): Provider {
+  return {
+    id: "gemini",
+    models: () => discover("gemini", env("GEMINI_MODEL"), async () => {
+      const r = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { "x-goog-api-key": key } });
+      if (!r.ok) return [];
+      const d = await r.json();
+      return (d.models ?? [])
+        .filter((m: { supportedGenerationMethods?: string[] }) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
+        .map((m: { name: string }) => m.name.replace(/^models\//, ""))
+        .sort((a: string, b: string) => geminiVer(b) - geminiVer(a)); // más nuevo primero (sort es estable)
+    }, byPatterns([/flash-lite(?!.*(preview|exp))/, /flash(?!.*(preview|exp))/, /flash-lite/, /flash/],
+      /(image|tts|audio|live|thinking|embedding|vision)/), ["gemini-flash-lite-latest", "gemini-flash-latest"]),
+    call: (model, prompt) => fetch(`${GEMINI}/models/${model}:generateContent`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": KEY },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1200 },
+        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1500 },
       }),
-    });
-    lastStatus = r.status;
-    // 404: el modelo ya no existe · 429: sin cuota en ese modelo · 5xx: caído → probar el siguiente
-    if (r.status === 404 || r.status === 429 || r.status >= 500) continue;
-    if (!r.ok) throw new HttpError(502, "ia_error");
-    const data = await r.json();
-    const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
-    const a = text.indexOf("{"), b = text.lastIndexOf("}");
-    if (a < 0 || b <= a) throw new HttpError(502, "ia_formato");
-    try { return JSON.parse(text.slice(a, b + 1)); } catch { throw new HttpError(502, "ia_formato"); }
+    }),
+    text: (d) => d?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "",
+  };
+}
+
+function providers(): Provider[] {
+  const all: Record<string, () => Provider | null> = {
+    groq: () => env("GROQ_API_KEY") ? openAICompat("groq", "https://api.groq.com/openai/v1", env("GROQ_API_KEY"), {
+      pinned: env("GROQ_MODEL"),
+      rank: byPatterns([/gpt-oss-120b/, /llama-3\.3-70b/, /llama-4-maverick/, /qwen.*32b/, /llama-4-scout/, /gpt-oss-20b/, /llama-3\.1-8b/],
+        /(whisper|tts|guard|embed|vision|audio|compound)/),
+      fallback: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
+    }) : null,
+    gemini: () => env("GEMINI_API_KEY") ? gemini(env("GEMINI_API_KEY")) : null,
+    openrouter: () => env("OPENROUTER_API_KEY") ? openAICompat("openrouter", "https://openrouter.ai/api/v1", env("OPENROUTER_API_KEY"), {
+      pinned: env("OPENROUTER_MODEL"),
+      // Solo modelos gratuitos (:free), con DeepSeek primero
+      rank: (m) => !m.endsWith(":free") ? 100 : /deepseek/.test(m) ? (/r1|reason/.test(m) ? 1 : 0) : /(llama|qwen|gemma|mistral|gpt-oss)/.test(m) ? 2 : 3,
+      fallback: [],
+      extraHeaders: { "X-Title": "3678%" },
+    }) : null,
+    // De pago (muy barato): solo se usa si algún día se configura DEEPSEEK_API_KEY
+    deepseek: () => env("DEEPSEEK_API_KEY") ? openAICompat("deepseek", "https://api.deepseek.com", env("DEEPSEEK_API_KEY"), {
+      pinned: env("DEEPSEEK_MODEL"), rank: (m) => m === "deepseek-chat" ? 0 : 100, fallback: ["deepseek-chat"],
+    }) : null,
+  };
+  const order = (env("AI_ORDER") || "groq,gemini,openrouter,deepseek").split(",").map((s) => s.trim());
+  return order.map((k) => all[k]?.() ?? null).filter((p): p is Provider => !!p);
+}
+
+function parseJSON(raw: string): Record<string, unknown> {
+  // Algunos modelos de razonamiento devuelven <think>…</think> o bloques ``` alrededor del JSON
+  const text = raw.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/```(?:json)?/g, "");
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new SkipModel("formato");
+  try { return JSON.parse(text.slice(a, b + 1)); } catch { throw new SkipModel("formato"); }
+}
+
+async function tryModel(p: Provider, model: string, prompt: string) {
+  const r = await p.call(model, prompt);
+  if (r.status === 401 || r.status === 403) throw new SkipProvider(`${p.id}: clave rechazada`);
+  if (r.status === 429 || r.status === 402) throw new SkipModel("cuota");
+  if (!r.ok) throw new SkipModel(`${r.status} ${(await r.text()).slice(0, 160)}`);
+  return parseJSON(p.text(await r.json()));
+}
+
+async function askAI(prompt: string): Promise<Record<string, unknown>> {
+  const list = providers();
+  if (!list.length) throw new HttpError(503, "ia_sin_configurar");
+  let quota = 0, other = 0;
+  for (const p of list) {
+    try {
+      for (const model of await p.models()) {
+        try { return await tryModel(p, model, prompt); }
+        catch (e) {
+          if (e instanceof SkipProvider) throw e;
+          if ((e as Error).message === "cuota") quota++; else other++;
+          console.warn(`[ia] ${p.id}/${model} falló: ${(e as Error).message}`);
+        }
+      }
+    } catch (e) { other++; console.warn(`[ia] ${(e as Error).message}`); }
   }
-  throw new HttpError(lastStatus === 429 ? 429 : 502, lastStatus === 429 ? "ia_sin_cuota" : "ia_error");
+  throw quota && !other ? new HttpError(429, "ia_sin_cuota") : new HttpError(502, "ia_error");
 }
 
 // ─── Utilidades ───────────────────────────────────────────────────────────────
@@ -110,7 +203,7 @@ async function registro(db: Db, uid: string, text: string) {
     "Si el texto es vago, puntúa bajo. Si no encaja en ningún ámbito o no describe algo hecho, devuelve entries vacío y explica en nota cómo reformularlo. " +
     "Añade feedback (máx. 2 frases) y mejora concreta (1-2 frases) para ese ámbito, según su objetivo y los registros previos.\n" +
     STYLE + '\nEsquema: {"entries":[{"areaId":"","xp":0,"feedback":"","mejora":""}],"nota":""}';
-  const out = await askGemini(prompt);
+  const out = await askAI(prompt);
   const items: unknown[] = [];
   const seen = new Set<string>();
   let capped = false;
@@ -144,7 +237,7 @@ async function misiones(db: Db, uid: string, areaId: string) {
     'una "diaria" (se hace hoy, XP 5-20), una "semanal" (7 días, XP 20-50) y un "reto" (30 días, más ambicioso, XP 50-100). ' +
     "Título de máximo 70 caracteres; el detalle dice en 1-2 frases cuándo se da por cumplida.\n" +
     STYLE + '\nEsquema: {"misiones":[{"tipo":"diaria","titulo":"","detalle":"","xp":0}]}';
-  const out = await askGemini(prompt);
+  const out = await askAI(prompt);
   const added: unknown[] = [];
   for (const m of ((Array.isArray(out.misiones) ? out.misiones : []) as Record<string, unknown>[]).slice(0, 3)) {
     if (!m?.titulo || !["diaria", "semanal", "reto"].includes(String(m.tipo))) continue;
@@ -189,7 +282,7 @@ async function informe(db: Db, uid: string) {
     "Analiza la semana. Detecta el ámbito más descuidado frente a su objetivo (sin registros cuenta como descuidado). " +
     "Resume en 2-3 frases con datos concretos, da hasta 3 prioridades con una acción concreta cada una y un foco para la próxima semana en una frase.\n" +
     STYLE + '\nEsquema: {"descuidado":{"areaId":"","motivo":""},"resumen":"","prioridades":[{"areaId":"","accion":""}],"foco":""}';
-  const out = await askGemini(prompt);
+  const out = await askAI(prompt);
   const ids = new Set(areas.map((a: { id: string }) => a.id));
   const d = out.descuidado as Record<string, unknown> | undefined;
   const data = {

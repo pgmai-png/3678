@@ -23,9 +23,9 @@ y de *Nexus* (hábitos de un toque, liga mensual con distancia al rival, rachas,
 |---|---|
 | GitHub Pages | Gratis (web estática) |
 | Supabase | Plan gratuito (2 proyectos; este es el segundo, Nexus es el primero) |
-| Gemini API | Tier gratuito. La función elige sola el **Flash-Lite** más nuevo disponible y salta a otro modelo si uno se queda sin cuota. Máx. 25 llamadas por persona y día |
+| IA | Cadena de proveedores gratuitos, en este orden: **Groq** (~1.000 peticiones/día por modelo) → **Gemini Flash-Lite** → **OpenRouter `:free`** (incluye DeepSeek). Solo se usan los que tengan clave. Máx. 25 llamadas por persona y día |
 
-> **Privacidad (RGPD):** en el tier gratuito, Google puede usar lo que se envía a Gemini para mejorar sus productos.
+> **Privacidad (RGPD):** en los planes gratuitos, los proveedores de IA pueden usar lo que se les envía para mejorar sus modelos.
 > La app lo avisa en *Tú → Cuenta*. No escribáis datos de salud ni de terceros en los registros.
 > Las cuentas se pueden borrar desde la app (borrado en cascada de todos los datos).
 
@@ -39,7 +39,7 @@ y de *Nexus* (hábitos de un toque, liga mensual con distancia al rival, rachas,
 | `styles.css` | Sistema visual (claro y oscuro) |
 | `sw.js`, `manifest.json`, `icon*` | Instalable y con caché offline (network-first) |
 | `supabase/migrations/001_esquema.sql` | Tablas, RLS y funciones de juego. El navegador nunca escribe XP |
-| `supabase/functions/ia/index.ts` | Edge Function: puntuar registros, generar misiones, informe semanal |
+| `supabase/functions/ia/index.ts` | Edge Function: puntuar registros, generar misiones, informe semanal. Descubre los modelos de cada proveedor y salta al siguiente si uno falla o se queda sin cuota |
 
 ## Desarrollo local
 
@@ -55,12 +55,16 @@ Abrir http://localhost:8678 → arranca en modo demo (botón «Cargar un ejemplo
 3. **Authentication → Sign In / Providers → Email**: desactiva *Confirm email* (con el SMTP gratuito de Supabase
    solo salen unos pocos emails por hora). Si lo dejas activo, funciona igual pero cada alta espera al email.
 4. **Authentication → URL Configuration** → *Site URL* = la URL de GitHub Pages (para el enlace de recuperar contraseña).
-5. **Clave de Gemini** gratis en https://aistudio.google.com/apikey y guárdala como secreto (no en el código):
+5. **Claves de IA gratis** (basta con una; cuantas más, más margen). Van como secretos de Supabase, nunca en el código:
+   - Groq: https://console.groq.com/keys
+   - Gemini: https://aistudio.google.com/apikey
+   - OpenRouter: https://openrouter.ai/keys (con 10 $ de saldo una sola vez, los modelos `:free` pasan de ~50 a ~1.000 al día)
    ```bash
-   supabase secrets set GEMINI_API_KEY=... --project-ref <ref>
+   supabase secrets set GROQ_API_KEY=... GEMINI_API_KEY=... OPENROUTER_API_KEY=... --project-ref <ref>
    supabase functions deploy ia --project-ref <ref> --use-api
    ```
-   Opcional: `GEMINI_MODEL=<modelo>` para fijar un modelo concreto.
+   Opcionales: `AI_ORDER=groq,gemini,openrouter,deepseek` para cambiar el orden; `GROQ_MODEL`, `GEMINI_MODEL`,
+   `OPENROUTER_MODEL` para fijar un modelo; `DEEPSEEK_API_KEY` si algún día quieres el DeepSeek oficial (de pago, barato).
 6. Rellena `config.js` con *Project URL* y la clave *anon/publishable* (Settings → API).
 7. Publica en GitHub Pages desde `main`.
 

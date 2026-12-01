@@ -1146,7 +1146,7 @@ function viewTu() {
       DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus ámbitos, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
     h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
-      : 'Privacidad: el texto de tus registros se envía a la API de Gemini (Google) para puntuarlo. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y el ámbito de tus registros.')));
+      : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y el ámbito de tus registros.')));
   return out;
 }
 
