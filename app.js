@@ -1460,17 +1460,6 @@ function viewProgreso() {
     indexChart(ser),
     h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
 
-  // Perfil y nivel global
-  out.push(h('section', { class: 'profile' }, avatar(S.me.username, S.me.color),
-    h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px' },
-      h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username),
-      h('div', { class: 'small muted' }, 'Nivel ' + gi.level + ' · ' + rankOf(gi.level)),
-      bar(gi.pct, color(S.me.color), 'level'),
-      h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
-  out.push(h('div', { class: 'stats' },
-    h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
-    h('div', { class: 'stat' }, h('b', null, ser.best), h('span', { class: 'mono-label' }, 'Mejor racha')),
-    h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
   out.push(yearCard(ser));
 
   // Informe
@@ -1501,9 +1490,38 @@ function viewProgreso() {
   return out;
 }
 
-function viewAjustes() {
+function viewPerfil() {
+  const ser = mySeries();
+  const total = totalXp();
+  const gi = levelInfo(total, 60);
   const out = [];
   out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab(ui.prevTab || 'progreso') }, '← Volver'));
+  out.push(h('div', { class: 'sec-head', style: 'align-items:flex-end' },
+    h('h1', { class: 'page-title' }, 'Perfil'),
+    btn('Ajustes', () => goTab('ajustes'), { cls: 'sm ghost', ico: 'ajustes' })));
+  out.push(h('section', { class: 'profile' }, avatar(S.me.username, S.me.color),
+    h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px' },
+      h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username),
+      h('div', { class: 'small muted' }, 'Nivel ' + gi.level + ' · ' + rankOf(gi.level)),
+      bar(gi.pct, color(S.me.color), 'level'),
+      h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
+  out.push(h('div', { class: 'stats stats-4' },
+    h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
+    h('div', { class: 'stat' }, h('b', null, ser.streak + (ser.streak === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Racha actual')),
+    h('div', { class: 'stat' }, h('b', null, ser.best + (ser.best === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Mejor racha')),
+    h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
+  out.push(h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => goTab('ajustes') },
+    h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('ajustes')),
+    h('div', { style: 'flex:1;min-width:0;text-align:left' },
+      h('div', { class: 'card-name' }, 'Ajustes'),
+      h('div', { class: 'small faint' }, 'Nombre, aspecto, meta diaria, recordatorio y cuenta')),
+    h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›')));
+  return out;
+}
+
+function viewAjustes() {
+  const out = [];
+  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('perfil') }, '← Perfil'));
   out.push(h('h1', { class: 'page-title' }, 'Ajustes'));
 
   // Perfil, color, aspecto y meta diaria
@@ -2017,7 +2035,7 @@ function openAreaMissions(areaId, sourceEl, cat = 'all') {
   goTab('misiones');
 }
 function goTab(t) {
-  if (t === 'ajustes' && ui.tab !== 'ajustes') ui.prevTab = ui.tab;
+  if ((t === 'perfil' || t === 'ajustes') && ui.tab !== 'perfil' && ui.tab !== 'ajustes') ui.prevTab = ui.tab;
   ui.enter = ui.tab !== t && !ui.expandFrom; ui.tab = t; store.set('p3678_tab', t);
   window.scrollTo(0, 0);
   render();
@@ -2039,14 +2057,12 @@ function render() {
   else if (!S.me || !S.areas.length) nodes = viewOnboarding();
   else {
     const me = document.getElementById('go-me');
+    const inPerfil = ui.tab === 'perfil' || ui.tab === 'ajustes';
     me.textContent = initial(S.me.username); me.style.setProperty('--pc', color(S.me.color));
-    const gear = document.getElementById('go-settings');
-    if (gear) {
-      gear.classList.toggle('on', ui.tab === 'ajustes');
-      gear.setAttribute('aria-pressed', ui.tab === 'ajustes' ? 'true' : 'false');
-    }
+    me.classList.toggle('on', inPerfil);
+    me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
     nav.replaceChildren(h('div', { class: 'nav-in' }, TABS.map(([id, label, ic]) => h('button', { type: 'button', 'aria-current': (ui.tab === id || (id === 'ambitos' && ui.tab === 'misiones')) ? 'page' : null, onclick: () => goTab(id) }, h('span', { class: 'ico' }, icon(ic)), label))));
-    nodes = ({ progreso: viewProgreso, ambitos: viewAmbitos, misiones: viewMisiones, hoy: viewHoy, liga: viewLiga, ajustes: viewAjustes }[ui.tab] || viewProgreso)();
+    nodes = ({ progreso: viewProgreso, ambitos: viewAmbitos, misiones: viewMisiones, hoy: viewHoy, liga: viewLiga, perfil: viewPerfil, ajustes: viewAjustes }[ui.tab] || viewProgreso)();
   }
   // Conserva el foco y el texto del campo activo entre renders
   const active = document.activeElement && document.activeElement.id;
@@ -2096,8 +2112,7 @@ async function boot() {
 }
 
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
-document.getElementById('go-me').addEventListener('click', () => goTab('progreso'));
-document.getElementById('go-settings').addEventListener('click', () => goTab(ui.tab === 'ajustes' ? (ui.prevTab || 'progreso') : 'ajustes'));
+document.getElementById('go-me').addEventListener('click', () => goTab(ui.tab === 'perfil' ? (ui.prevTab || 'progreso') : 'perfil'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
 window.addEventListener('online', paintSync);
 window.addEventListener('offline', paintSync);

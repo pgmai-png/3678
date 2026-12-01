@@ -548,3 +548,16 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 .hours-readout{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(165,192,255,.16);font:500 12px var(--f-mono);color:rgba(220,232,255,.85)}
 .hours-readout b{color:#FFFFFF;font-weight:700}
 .hours-readout .up{color:#5CF2AE}
+
+/* ─── v8: apartado Perfil ─── */
+.stats.stats-4{grid-template-columns:repeat(2,1fr)}
+.me-btn.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent),0 8px 18px -4px color-mix(in srgb,var(--accent) 55%,transparent)}
+.perfil-settings-btn{width:100%;flex-direction:row;align-items:center;gap:12px;cursor:pointer;transition:transform .16s var(--ease),border-color .18s var(--ease),background-color .18s var(--ease)}
+.perfil-settings-btn:active{transform:scale(0.985)}
+@media (hover:hover) and (pointer:fine){
+  .perfil-settings-btn:hover{transform:translateY(-2px);border-color:var(--line2)}
+  .perfil-settings-btn:hover .area-arr{transform:translateX(3px);color:var(--t1)}
+}
+@media (prefers-reduced-motion:reduce){
+  .perfil-settings-btn,.perfil-settings-btn:hover,.perfil-settings-btn:active,.perfil-settings-btn:hover .area-arr{transform:none!important;transition:none!important}
+}
