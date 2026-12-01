@@ -3,6 +3,7 @@ project_id = "hbbohenhfndohjtkdsyf"
 [auth]
 site_url = "https://pgmai-png.github.io/3678/"
 additional_redirect_urls = ["http://localhost:8678"]
+enable_anonymous_sign_ins = false
 
 [auth.mfa.totp]
 enroll_enabled = true

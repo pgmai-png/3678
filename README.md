@@ -11,6 +11,8 @@ y de *Nexus* (hábitos de un toque, liga mensual con distancia al rival, rachas,
 | Pieza | Regla |
 |---|---|
 | **Índice** | Empieza en +0%. Día con XP ≥ tu mínimo diario → ×1,01. Día fallado → ×0,99 (salvo comodín). Hora de Madrid. |
+| **Hábitos** | Cada uno con sus días de la semana (p. ej. gimnasio L-X-V). Fuera de su día no se puede marcar. |
+| **Mínimo diario** | Cambiarlo cuenta desde mañana: el historial no se reescribe (tabla `goal_changes`). |
 | **Comodines** | Empiezas con 1; +1 cada 7 días seguidos (máx. 2). Se gastan solos al fallar un día. |
 | **XP** | Hábitos 5-40 · registro con IA 5-50 por ámbito · registro sin IA 5-30 (por minutos) · misiones 5-100. **Tope de 250 XP al día.** |
 | **Niveles** | Global: 60·n·(n−1) XP. Por ámbito: 25·n·(n−1). |
@@ -39,6 +41,7 @@ y de *Nexus* (hábitos de un toque, liga mensual con distancia al rival, rachas,
 | `styles.css` | Sistema visual (claro y oscuro) |
 | `sw.js`, `manifest.json`, `icon*` | Instalable y con caché offline (network-first) |
 | `supabase/migrations/001_esquema.sql` | Tablas, RLS y funciones de juego. El navegador nunca escribe XP |
+| `supabase/migrations/002_endurecer.sql`, `003_realismo.sql` | Ajustes de seguridad; días por hábito e historial del mínimo |
 | `supabase/functions/ia/index.ts` | Edge Function: puntuar registros, generar misiones, informe semanal. Descubre los modelos de cada proveedor y salta al siguiente si uno falla o se queda sin cuota |
 
 ## Desarrollo local
@@ -67,6 +70,14 @@ Abrir http://localhost:8678 → arranca en modo demo (botón «Cargar un ejemplo
    `OPENROUTER_MODEL` para fijar un modelo; `DEEPSEEK_API_KEY` si algún día quieres el DeepSeek oficial (de pago, barato).
 6. Rellena `config.js` con *Project URL* y la clave *anon/publishable* (Settings → API).
 7. Publica en GitHub Pages desde `main`.
+
+## Pruebas
+
+```bash
+supabase db query --linked -f supabase/tests/test_001.sql   # espera ERROR «TEST_OK …»
+supabase db query --linked -f supabase/tests/test_003.sql
+```
+Se deshacen solas: no dejan datos.
 
 ## Pendiente / ideas
 
