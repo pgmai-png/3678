@@ -47,7 +47,8 @@ const P = {
   sube: 'M4 17l6-6 4 4 7-8M15 7h6v6',
   deshacer: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5',
-  reloj: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'
+  reloj: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  ajustes: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'
 };
 const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Reto' };
 const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
@@ -639,7 +640,7 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'progreso', prevTab: 'progreso', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
   ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
@@ -817,35 +818,129 @@ function indexChart(ser) {
 }
 
 // ─── Vistas ──────────────────────────────────────────────────────────────────
-const TABS = [['hoy', 'Hoy', 'hoy'], ['ambitos', 'Habilidades', 'radar'], ['liga', 'Liga', 'trofeo'], ['tu', 'Tú', 'yo']];
+const TABS = [['progreso', 'Progreso', 'sube'], ['ambitos', 'Habilidades', 'radar'], ['hoy', 'Hoy', 'hoy'], ['liga', 'Liga', 'trofeo']];
+
+function dayHoursChart() {
+  const todayKey = dk();
+  const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', hourCycle: 'h23' });
+  const hourOf = d => Number(hourFmt.format(d)) % 24;
+  const hours = new Array(24).fill(0);
+  for (const e of S.entries) {
+    if (e.day !== todayKey || !e.created_at) continue;
+    const dt = new Date(e.created_at);
+    if (!Number.isNaN(dt.getTime())) hours[hourOf(dt)] += Number(e.xp) || 0;
+  }
+  const curH = hourOf(new Date());
+  const cum = new Array(24).fill(0);
+  let total = 0;
+  for (let i = 0; i < 24; i++) { total += hours[i]; cum[i] = total; }
+  const maxH = Math.max(1, ...hours);
+  let initH = curH;
+  if (total > 0) {
+    let best = -1;
+    for (let i = 0; i < 24; i++) if (hours[i] > best) { best = hours[i]; initH = i; }
+  }
+
+  const W = 360, H = 112, padX = 6, baseY = 88, maxBarH = 74;
+  const step = (W - padX * 2) / 24;
+  const barW = 9.5;
+  const gid = 'hc' + Math.random().toString(36).slice(2, 7);
+  const gidNow = gid + 'n';
+  const svg = s('svg', { class: 'hours-chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': total ? `Actividad de hoy por horas: ${total} XP en total` : 'Actividad de hoy por horas: sin XP todavía' },
+    s('defs', null,
+      s('linearGradient', { id: gid, x1: 0, y1: 1, x2: 0, y2: 0 },
+        s('stop', { offset: '0%', 'stop-color': '#3548F6' }),
+        s('stop', { offset: '55%', 'stop-color': '#38A3FF' }),
+        s('stop', { offset: '100%', 'stop-color': '#7CE8FF' })),
+      s('linearGradient', { id: gidNow, x1: 0, y1: 1, x2: 0, y2: 0 },
+        s('stop', { offset: '0%', 'stop-color': '#4A6BFF' }),
+        s('stop', { offset: '55%', 'stop-color': '#7CE8FF' }),
+        s('stop', { offset: '100%', 'stop-color': '#FFFFFF' }))),
+    s('line', { class: 'hours-grid', x1: padX, x2: W - padX, y1: baseY - maxBarH, y2: baseY - maxBarH, 'stroke-dasharray': '2 4' }),
+    s('line', { class: 'hours-grid', x1: padX, x2: W - padX, y1: baseY - maxBarH / 2, y2: baseY - maxBarH / 2, 'stroke-dasharray': '2 4' }),
+    s('line', { class: 'hours-grid', x1: padX, x2: W - padX, y1: baseY, y2: baseY }));
+
+  const readout = h('div', { class: 'hours-readout', 'aria-live': 'polite' });
+  const cols = [];
+  const bars = [];
+  const showHour = (i, forceDetail = false) => {
+    bars.forEach((b, idx) => b.classList.toggle('active', idx === i && (total > 0 || forceDetail)));
+    cols.forEach((c, idx) => c.classList.toggle('active', idx === i && (total > 0 || forceDetail)));
+    if (total === 0 && !forceDetail) {
+      readout.replaceChildren(h('span', null, 'Aún sin XP hoy · tus bloques aparecerán por hora'));
+      return;
+    }
+    const hh = String(i).padStart(2, '0') + ':00';
+    readout.replaceChildren(
+      h('span', null, h('b', null, hh), ' · ', h('span', { class: hours[i] ? 'up' : '' }, '+' + hours[i] + ' XP')),
+      h('span', null, 'acumulado: ', h('b', null, cum[i] + ' XP')));
+  };
+
+  for (let i = 0; i < 24; i++) {
+    const colX = padX + i * step;
+    const bx = colX + (step - barW) / 2;
+    const cx = colX + step / 2;
+    const isNow = i === curH;
+    const val = hours[i];
+    const bh = val > 0 ? Math.max(6, Math.round((val / maxH) * maxBarH)) : 3;
+    const by = baseY - bh;
+    const rect = s('rect', {
+      class: 'hours-bar' + (val === 0 ? ' empty' : '') + (isNow ? ' now' : ''),
+      x: bx.toFixed(1),
+      y: by.toFixed(1),
+      width: barW,
+      height: bh,
+      rx: val > 0 ? 3 : 1.5,
+      fill: val > 0 ? `url(#${isNow ? gidNow : gid})` : null
+    });
+    const hh = String(i).padStart(2, '0') + ':00';
+    const col = s('g', {
+      class: 'hours-col' + (isNow ? ' now' : ''),
+      tabindex: 0,
+      role: 'button',
+      'aria-label': `${hh}: +${val} XP, acumulado ${cum[i]} XP`
+    },
+      s('rect', { x: colX.toFixed(1), y: 8, width: step.toFixed(1), height: 84, fill: 'transparent' }),
+      s('rect', { class: 'hours-track', x: bx.toFixed(1), y: baseY - maxBarH, width: barW, height: maxBarH, rx: 3 }),
+      rect,
+      isNow ? s('circle', { class: 'hours-now-dot', cx: cx.toFixed(1), cy: baseY + 5.5, r: 2.1 }) : null);
+    col.addEventListener('mouseenter', () => showHour(i, true));
+    col.addEventListener('focus', () => showHour(i, true));
+    col.addEventListener('click', () => showHour(i, true));
+    col.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showHour(i, true); } });
+    cols.push(col);
+    bars.push(rect);
+    svg.append(col);
+  }
+
+  [0, 6, 12, 18, 23].forEach(hr => {
+    const cx = padX + hr * step + step / 2;
+    const anchor = hr === 0 ? 'start' : hr === 23 ? 'end' : 'middle';
+    const tx = hr === 0 ? padX : hr === 23 ? W - padX : cx;
+    svg.append(s('text', { class: 'hours-axis', x: tx.toFixed(1), y: 106, 'text-anchor': anchor }, String(hr).padStart(2, '0') + 'h'));
+  });
+
+  showHour(initH, false);
+
+  return h('section', { class: 'card hours-card' },
+    h('div', { class: 'card-head' },
+      h('span', { class: 'card-name', style: 'flex:1' }, 'Tu día por horas'),
+      h('span', { class: 'mono-label' }, 'Ahora ' + String(curH).padStart(2, '0') + 'h')),
+    svg,
+    readout);
+}
 
 function viewHoy() {
   const ser = mySeries();
   const goal = ser.todayGoal;
-  const idealNow = Math.pow(1.01, ser.n);
-  const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
-  const rem = Math.max(0, 365 - ser.dayN);
-  const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
   const out = [];
-
-  const numEl = h('span');
-  countUp(numEl, 'idx', ser.idx, pct);
-  const yest = ser.list.length > 1 ? ser.list[ser.list.length - 2] : null;
-  out.push(h('section', { class: 'hero', 'aria-label': 'Tu progreso' },
-    h('div', { class: 'hero-top' },
-      h('span', { class: 'mono-label' }, 'Tu progreso · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : '')),
-      h('button', { type: 'button', class: 'hero-info', onclick: () => openSheet({ type: 'how' }), 'aria-label': 'Cómo funciona el índice' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%', icon('info'))),
-    h('div', { class: 'hero-num num' }, numEl, h('small', null, '%')),
-    h('div', { class: 'hero-chips' },
-      ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
-        : h('span', { class: 'hc' }, icon('reloj'), 'Hoy en juego · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
-      yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
-      yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null),
-    h('p', { class: 'hero-sub' }, ser.n === 0
-      ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
-      : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
-    indexChart(ser),
-    h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
+  const todayLabel = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+  const capDate = todayLabel.charAt(0).toUpperCase() + todayLabel.slice(1);
+  out.push(h('div', null,
+    h('h1', { class: 'page-title' }, 'Hoy'),
+    ser.todayMet
+      ? h('p', { class: 'page-sub' }, capDate + ' · +1% sumado hoy')
+      : h('p', { class: 'page-sub' }, capDate, ' · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight())))));
 
   // Estado del día
   const left = Math.max(0, goal - ser.todayXp);
@@ -887,6 +982,8 @@ function viewHoy() {
     h('div', { class: 'strip', 'aria-label': 'Últimos 21 días (toca un día para ver detalle)' }, strip),
     stripReadout,
     h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy'))));
+
+  out.push(dayHoursChart());
 
   // Hábitos
   const tday = dk();
@@ -931,8 +1028,6 @@ function viewHoy() {
         h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('A mano', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
     resultCards()));
 
-  // Liga
-  out.push(leagueTeaser());
   return out;
 }
 
@@ -972,17 +1067,6 @@ function gapLine(rows) {
     return { pos: 1, text: d > 0 ? ['Sacas ', h('b', null, d + ' XP'), ' a ' + rows[1].username] : ['Empatado con ' + rows[1].username] };
   }
   return { pos: i + 1, text: ['A ', h('b', null, (rows[i - 1].mxp - rows[i].mxp) + ' XP'), ' de ' + rows[i - 1].username] };
-}
-function leagueTeaser() {
-  if (!S.leagueId) return h('section', { class: 'sec' }, secHead('Liga'), emptyBox('Compite con tus amigos', 'Una liga mensual: gana quien más XP suma en el mes y el último gira la ruleta del castigo.', btn('Crear o unirme a una liga', () => goTab('liga'), { cls: 'sm', ico: 'trofeo' })));
-  const rows = standings();
-  if (!rows.length) return h('div', { class: 'sk', style: 'height:92px' });
-  const g = gapLine(rows);
-  const lg = S.leagues.find(l => l.id === S.leagueId);
-  return h('section', { class: 'sec' }, secHead(lg ? lg.name : 'Liga', h('button', { class: 'link', type: 'button', onclick: () => goTab('liga') }, 'Clasificación')),
-    h('button', { type: 'button', class: 'board', style: 'border:0;text-align:left;width:100%;padding:0', onclick: () => goTab('liga') },
-      h('div', { class: 'board-head' }, h('span', { class: 'board-pos' }, g.pos, h('sup', null, 'º')),
-        h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS DE ' + monthName(monthOf(dk())).toUpperCase())))));
 }
 
 function missionRow(m) {
@@ -1338,8 +1422,14 @@ const ACHS = [
   ['Día perfecto', '250 XP en un mismo día', 'pesa', 3, d => d.maxDay >= DAY_CAP],
   ['Constancia real', '50 días cumplidos', 'check', 2, d => d.met >= 50]
 ];
-function viewTu() {
+function viewProgreso() {
   const ser = mySeries();
+  const goal = ser.todayGoal;
+  const idealNow = Math.pow(1.01, ser.n);
+  const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
+  const rem = Math.max(0, 365 - ser.dayN);
+  const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
+
   const total = totalXp();
   const gi = levelInfo(total, 60);
   const d = {
@@ -1349,6 +1439,28 @@ function viewTu() {
     missions: S.missions.filter(m => m.status === 'hecha').length
   };
   const out = [];
+
+  // Hero del progreso
+  const numEl = h('span');
+  countUp(numEl, 'idx', ser.idx, pct);
+  const yest = ser.list.length > 1 ? ser.list[ser.list.length - 2] : null;
+  out.push(h('section', { class: 'hero', 'aria-label': 'Tu progreso' },
+    h('div', { class: 'hero-top' },
+      h('span', { class: 'mono-label' }, 'Tu progreso · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : '')),
+      h('button', { type: 'button', class: 'hero-info', onclick: () => openSheet({ type: 'how' }), 'aria-label': 'Cómo funciona el índice' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%', icon('info'))),
+    h('div', { class: 'hero-num num' }, numEl, h('small', null, '%')),
+    h('div', { class: 'hero-chips' },
+      ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
+        : h('span', { class: 'hc' }, icon('reloj'), 'Hoy en juego · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
+      yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
+      yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null),
+    h('p', { class: 'hero-sub' }, ser.n === 0
+      ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
+      : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
+    indexChart(ser),
+    h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
+
+  // Perfil y nivel global
   out.push(h('section', { class: 'profile' }, avatar(S.me.username, S.me.color),
     h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px' },
       h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username),
@@ -1386,8 +1498,15 @@ function viewTu() {
         h('span', { class: on ? '' : 'off' }, s('svg', { viewBox: '0 0 30 30', 'aria-hidden': 'true' }, s('rect', { width: 30, height: 30, rx: 9, fill: color(c) }), s('g', { transform: 'translate(5 5) scale(.8333)', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: P[ic] })))),
         h('b', null, name), h('span', null, desc));
     }))));
+  return out;
+}
 
-  // Ajustes
+function viewAjustes() {
+  const out = [];
+  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab(ui.prevTab || 'progreso') }, '← Volver'));
+  out.push(h('h1', { class: 'page-title' }, 'Ajustes'));
+
+  // Perfil, color, aspecto y meta diaria
   const nm = h('input', { type: 'text', id: 'set-name', maxlength: 20, value: S.me.username });
   let col = S.me.color, goal = S.me.day_goal;
   const gv = h('span', { class: 'num' }, goal + ' XP');
@@ -1396,13 +1515,12 @@ function viewTu() {
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tema de la app' },
     [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, lbl]) =>
       h('button', { type: 'button', 'aria-pressed': ui.theme === k ? 'true' : 'false', onclick: () => { applyTheme(k); render(); } }, lbl)));
-  out.push(h('section', { class: 'sec' }, secHead('Ajustes'),
-    h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
-      field('Nombre en la liga', nm, 'set-name'),
-      h('div', null, h('span', { class: 'label' }, 'Color'), sw),
-      h('div', null, h('span', { class: 'label' }, 'Aspecto'), themeSeg),
-      h('div', null, h('label', { for: 'set-goal' }, 'Meta diaria para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
-      btn('Guardar', null, { type: 'submit', busy: ui.busy.set }))));
+  out.push(h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
+    field('Nombre en la liga', nm, 'set-name'),
+    h('div', null, h('span', { class: 'label' }, 'Color'), sw),
+    h('div', null, h('span', { class: 'label' }, 'Aspecto'), themeSeg),
+    h('div', null, h('label', { for: 'set-goal' }, 'Meta diaria para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
+    btn('Guardar', null, { type: 'submit', busy: ui.busy.set })));
 
   out.push(reminderCard());
 
@@ -1899,6 +2017,7 @@ function openAreaMissions(areaId, sourceEl, cat = 'all') {
   goTab('misiones');
 }
 function goTab(t) {
+  if (t === 'ajustes' && ui.tab !== 'ajustes') ui.prevTab = ui.tab;
   ui.enter = ui.tab !== t && !ui.expandFrom; ui.tab = t; store.set('p3678_tab', t);
   window.scrollTo(0, 0);
   render();
@@ -1921,8 +2040,13 @@ function render() {
   else {
     const me = document.getElementById('go-me');
     me.textContent = initial(S.me.username); me.style.setProperty('--pc', color(S.me.color));
+    const gear = document.getElementById('go-settings');
+    if (gear) {
+      gear.classList.toggle('on', ui.tab === 'ajustes');
+      gear.setAttribute('aria-pressed', ui.tab === 'ajustes' ? 'true' : 'false');
+    }
     nav.replaceChildren(h('div', { class: 'nav-in' }, TABS.map(([id, label, ic]) => h('button', { type: 'button', 'aria-current': (ui.tab === id || (id === 'ambitos' && ui.tab === 'misiones')) ? 'page' : null, onclick: () => goTab(id) }, h('span', { class: 'ico' }, icon(ic)), label))));
-    nodes = ({ hoy: viewHoy, misiones: viewMisiones, liga: viewLiga, ambitos: viewAmbitos, tu: viewTu }[ui.tab] || viewHoy)();
+    nodes = ({ progreso: viewProgreso, ambitos: viewAmbitos, misiones: viewMisiones, hoy: viewHoy, liga: viewLiga, ajustes: viewAjustes }[ui.tab] || viewProgreso)();
   }
   // Conserva el foco y el texto del campo activo entre renders
   const active = document.activeElement && document.activeElement.id;
@@ -1971,8 +2095,9 @@ async function boot() {
   if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
 }
 
-document.getElementById('go-home').addEventListener('click', () => goTab('hoy'));
-document.getElementById('go-me').addEventListener('click', () => goTab('tu'));
+document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
+document.getElementById('go-me').addEventListener('click', () => goTab('progreso'));
+document.getElementById('go-settings').addEventListener('click', () => goTab(ui.tab === 'ajustes' ? (ui.prevTab || 'progreso') : 'ajustes'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
 window.addEventListener('online', paintSync);
 window.addEventListener('offline', paintSync);
@@ -2003,8 +2128,8 @@ if (!DEMO && location.hash.includes('error_description')) {
   ui.authErr = 'El enlace no es válido o ha caducado. ' + (q.get('error_description') || '');
   history.replaceState(null, '', location.pathname);
 }
-ui.tab = store.get('p3678_tab', 'hoy');
-if (!TABS.some(t => t[0] === ui.tab)) ui.tab = 'hoy';
+ui.tab = store.get('p3678_tab', 'progreso');
+if (ui.tab === 'tu' || !TABS.some(t => t[0] === ui.tab)) ui.tab = 'progreso';
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});

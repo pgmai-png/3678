@@ -58,9 +58,13 @@ main{padding:8px 16px calc(112px + env(safe-area-inset-bottom));display:flex;fle
 .brand-mark{width:34px;height:34px;display:block;flex:0 0 auto;border-radius:10px;box-shadow:0 6px 16px -4px rgba(16,28,96,.48)}
 .brand-text{font:800 19px/1 var(--f-display);font-variation-settings:"wdth" 102;letter-spacing:-.035em;color:var(--t1);display:inline-flex;align-items:baseline;gap:1px}
 .brand-text b{font-weight:800;font-size:.82em;background:linear-gradient(135deg,var(--accent),#58B8FF);-webkit-background-clip:text;background-clip:text;color:transparent}
-.top-right{display:flex;align-items:center;gap:10px}
+.top-right{display:flex;align-items:center;gap:8px}
 .sync{font:500 10.5px var(--f-mono);color:var(--t3);letter-spacing:.04em}
 .sync.err{color:var(--down)}
+.top-gear{transition:background-color .18s var(--ease),color .18s var(--ease),transform .18s var(--ease)}
+.top-gear:active{transform:scale(.92)}
+.top-gear.on{color:var(--accent);background:var(--accent-soft)}
+@media (hover:hover){.top-gear.on:hover{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}}
 .me-btn{width:36px;height:36px;border-radius:11px;border:0;background:var(--pc,var(--accent));color:#fff;font:800 14px var(--f-display);font-variation-settings:"wdth" 108;box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px color-mix(in srgb,var(--pc,var(--accent)) 35%,transparent),0 6px 14px -4px color-mix(in srgb,var(--pc,var(--accent)) 55%,transparent);transition:transform .18s var(--ease)}
 .me-btn:active{transform:scale(.92)}
 
@@ -520,5 +524,27 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 }
 @media (prefers-reduced-motion:reduce){
   main.enter>*,.radar .now,.panel,.scrim,.pop,.cv-up,.cv-down{animation:none!important;transform:none!important}
-  button.board:hover,.area-card:hover,.area-card:active,.area-card:hover .area-arr,.back-btn:hover,.back-btn:active,.btn:hover,.btn:active,.link:hover,.link:active,.kudo:hover,.kudo:active,.ach div:hover,.templates button:hover,.templates button:active{transform:none!important}
+  button.board:hover,.area-card:hover,.area-card:active,.area-card:hover .area-arr,.back-btn:hover,.back-btn:active,.btn:hover,.btn:active,.link:hover,.link:active,.kudo:hover,.kudo:active,.ach div:hover,.templates button:hover,.templates button:active,.top-gear:active,.hours-bar{transform:none!important;transition:none!important}
 }
+
+/* ─── v7: gráfica de actividad por horas ─── */
+.hours-card{background:radial-gradient(110% 85% at 88% 0%,rgba(56,163,255,.2) 0%,transparent 58%),radial-gradient(90% 90% at 10% 100%,rgba(53,72,246,.16) 0%,transparent 55%),linear-gradient(165deg,#10162E 0%,#0A0E1D 60%,#070A14 100%);
+  color:#EEF3FF;border:1px solid rgba(132,162,255,.22);border-radius:24px;padding:18px 16px 16px;box-shadow:0 20px 44px -18px rgba(10,16,44,.65),inset 0 1px 0 rgba(255,255,255,.14)}
+.hours-card .card-name{color:#FFFFFF}
+.hours-card .mono-label{color:rgba(195,212,255,.68)}
+.hours-chart{width:100%;display:block;overflow:visible}
+.hours-grid{stroke:rgba(165,192,255,.14);stroke-width:1}
+.hours-track{fill:rgba(165,192,255,.055)}
+.hours-col{cursor:pointer;outline:none}
+.hours-bar{transition:opacity .18s var(--ease),filter .18s var(--ease)}
+.hours-bar.empty{fill:rgba(165,192,255,.2)}
+.hours-bar.now{filter:drop-shadow(0 0 6px rgba(124,232,255,.55))}
+.hours-bar.empty.now{fill:rgba(124,232,255,.52)}
+.hours-bar.active{filter:drop-shadow(0 0 8px rgba(124,232,255,.85));stroke:rgba(255,255,255,.8);stroke-width:1}
+.hours-bar.empty.active{fill:rgba(124,232,255,.65);stroke:none}
+.hours-col:focus-visible .hours-track{stroke:rgba(124,232,255,.55);stroke-width:1}
+.hours-now-dot{fill:#7CE8FF}
+.hours-axis{fill:rgba(175,198,255,.6);font:500 9.5px var(--f-mono)}
+.hours-readout{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(165,192,255,.16);font:500 12px var(--f-mono);color:rgba(220,232,255,.85)}
+.hours-readout b{color:#FFFFFF;font-weight:700}
+.hours-readout .up{color:#5CF2AE}
