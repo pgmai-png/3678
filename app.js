@@ -799,12 +799,18 @@ function indexChart(ser) {
   const x = i => N ? (i / N) * W : W;
   const y = v => H - (v - lo) / (hi - lo) * H;
   const line = arr => arr.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
+  const gid = 'ig' + Math.random().toString(36).slice(2, 7);
+  const defs = s('defs', null,
+    s('linearGradient', { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 },
+      s('stop', { offset: '0%', 'stop-color': '#FFFFFF', 'stop-opacity': '.34' }),
+      s('stop', { offset: '100%', 'stop-color': '#FFFFFF', 'stop-opacity': '0' })));
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Tu índice frente a la curva del 1% diario: ${pct(ser.idx)}% frente a ${pct(ideal[N])}%` },
+    defs,
     s('line', { class: 'base', x1: 0, x2: W, y1: y(1), y2: y(1), 'vector-effect': 'non-scaling-stroke' }),
-    s('path', { class: 'area', d: line(pts) + ` L${x(N)} ${H} L0 ${H} Z` }),
+    s('path', { d: line(pts) + ` L${x(N)} ${H} L0 ${H} Z`, fill: `url(#${gid})` }),
     s('path', { class: 'ideal', d: line(ideal), 'vector-effect': 'non-scaling-stroke' }),
     s('path', { class: 'mine', d: line(pts), 'vector-effect': 'non-scaling-stroke' }));
-  const dot = h('span', { style: `position:absolute;width:9px;height:9px;border-radius:50%;background:var(--hero-ink);box-shadow:0 0 0 4px var(--hero-3);left:calc(${x(N) / W * 100}% - 4.5px);top:calc(${y(pts[N]) / H * 100}% - 4.5px)` });
+  const dot = h('span', { style: `position:absolute;width:10px;height:10px;border-radius:50%;background:var(--hero-ink);box-shadow:0 0 0 4px var(--hero-3);left:calc(${x(N) / W * 100}% - 5px);top:calc(${y(pts[N]) / H * 100}% - 5px)` });
   return h('div', { class: 'chart' }, svg, dot);
 }
 
@@ -1159,29 +1165,85 @@ async function doSpin() {
 function radarCard() {
   const areas = S.areas, n = areas.length;
   if (n < 3) return null;
-  const cx = 210, cy = 175, R = 92;
+  const cx = 220, cy = 190, R = 104;
   const cont = xp => { const i = levelInfo(xp, 25); return i.level - 1 + i.cur / i.span; };
-  const now = areas.map(a => cont(axp(a.id).xp));
-  const prev = areas.map(a => cont(axp(a.id).xp - axp(a.id).xp7));
-  const max = Math.max(3, Math.ceil(Math.max(...now)) + 1);
+  const infos = areas.map(a => { const x = axp(a.id); return { a, x, li: levelInfo(x.xp, 25), val: cont(x.xp), prev: cont(x.xp - x.xp7) }; });
+  const max = Math.max(3, Math.ceil(Math.max(...infos.map(o => o.val))) + 1);
   const pt = (i, r) => { const ang = -Math.PI / 2 + 2 * Math.PI * i / n; return [cx + r * Math.cos(ang), cy + r * Math.sin(ang), Math.cos(ang), Math.sin(ang)]; };
-  const poly = vals => vals.map((v, i) => pt(i, v / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ');
-  const svg = s('svg', { class: 'radar', viewBox: '0 0 420 350', role: 'img', 'aria-label': 'Radar de niveles: ' + areas.map(a => a.name + ' nivel ' + levelInfo(axp(a.id).xp, 25).level).join(', ') });
-  for (let r = 1; r <= max; r++) {
-    svg.append(s('polygon', { class: 'grid', points: areas.map((_, i) => pt(i, r / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ') }));
-    if (r === max || (max <= 4) || r % Math.ceil(max / 3) === 0) svg.append(s('text', { class: 'tick', x: cx + 4, y: cy - r / max * R - 3 }, 'Nv ' + (r + 1)));
+  const poly = vals => vals.map((v, i) => pt(i, Math.max(0.14, v) / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ');
+  const svg = s('svg', { class: 'radar', viewBox: '0 0 440 380', role: 'img', 'aria-label': 'Radar de niveles: ' + infos.map(o => o.a.name + ' nivel ' + o.li.level).join(', ') });
+
+  // Degradados y resplandor neón
+  svg.append(s('defs', null,
+    s('radialGradient', { id: 'radar-fill', cx: '50%', cy: '50%', r: '55%' },
+      s('stop', { offset: '0%', 'stop-color': '#5CE1FF', 'stop-opacity': '.52' }),
+      s('stop', { offset: '65%', 'stop-color': '#3A5BFF', 'stop-opacity': '.28' }),
+      s('stop', { offset: '100%', 'stop-color': '#2B38E8', 'stop-opacity': '.14' })),
+    s('linearGradient', { id: 'radar-stroke', x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
+      s('stop', { offset: '0%', 'stop-color': '#7CE8FF' }),
+      s('stop', { offset: '55%', 'stop-color': '#5E7BFF' }),
+      s('stop', { offset: '100%', 'stop-color': '#B48BFF' })),
+    s('filter', { id: 'radar-glow', x: '-30%', y: '-30%', width: '160%', height: '160%' },
+      s('feGaussianBlur', { stdDeviation: '4.5', result: 'b' }),
+      s('feMerge', null, s('feMergeNode', { in: 'b' }), s('feMergeNode', { in: 'SourceGraphic' })))));
+
+  // Anillos concéntricos alternados
+  for (let r = max; r >= 1; r--) {
+    const pts = areas.map((_, i) => pt(i, r / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ');
+    if (r % 2 === 0) svg.append(s('polygon', { class: 'ring-bg', points: pts }));
+    svg.append(s('polygon', { class: 'grid', points: pts }));
+    if (r === max || max <= 4 || r % Math.ceil(max / 3) === 0) svg.append(s('text', { class: 'tick', x: cx + 6, y: cy - r / max * R - 4 }, 'Nv ' + (r + 1)));
   }
-  areas.forEach((a, i) => { const e = pt(i, R); svg.append(s('line', { class: 'grid', x1: cx, y1: cy, x2: e[0].toFixed(1), y2: e[1].toFixed(1) })); });
-  svg.append(s('polygon', { class: 'prev', points: poly(prev) }), s('polygon', { class: 'now', points: poly(now) }));
-  areas.forEach((a, i) => {
-    const p = pt(i, now[i] / max * R);
-    svg.append(s('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 4.5, fill: color(a.color) }));
-    const l = pt(i, R + 14);
-    const anchor = l[2] > 0.3 ? 'start' : l[2] < -0.3 ? 'end' : 'middle';
-    const dy = l[3] > 0.3 ? 12 : l[3] < -0.3 ? -4 : 4;
-    svg.append(s('text', { x: l[0].toFixed(1), y: (l[1] + dy).toFixed(1), 'text-anchor': anchor }, a.name.length > 12 ? a.name.slice(0, 11) + '…' : a.name));
+  // Radios y marcas exteriores
+  areas.forEach((_, i) => {
+    const e = pt(i, R);
+    svg.append(s('line', { class: 'spoke', x1: cx, y1: cy, x2: e[0].toFixed(1), y2: e[1].toFixed(1) }));
+    svg.append(s('circle', { cx: e[0].toFixed(1), cy: e[1].toFixed(1), r: 2, fill: 'rgba(180,205,255,.35)' }));
   });
-  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Equilibrio'), h('span', { class: 'mono-label' }, 'Línea: hace 7 días')), svg);
+  // Polígonos: hace 7 días + actual con resplandor
+  svg.append(s('polygon', { class: 'prev', points: poly(infos.map(o => o.prev)) }));
+  svg.append(s('polygon', { class: 'now', points: poly(infos.map(o => o.val)) }));
+
+  const readout = h('div', { class: 'radar-readout', 'aria-live': 'polite' });
+  const showInfo = o => {
+    readout.replaceChildren(
+      h('span', { style: 'display:inline-flex;align-items:center;gap:8px' }, h('span', { class: 'dot-c', vars: { '--c': color(o.a.color) } }), h('b', null, o.a.name), h('span', null, 'Nv ' + o.li.level)),
+      h('span', null, nf0.format(o.x.xp) + ' XP · ', h('span', { class: o.x.xp7 ? 'up' : '' }, '+' + o.x.xp7 + ' esta sem.')));
+  };
+  const topArea = [...infos].sort((a, b) => b.x.xp - a.x.xp)[0];
+  showInfo(topArea);
+
+  // Nodos luminosos por ámbito y etiquetas con nivel
+  infos.forEach((o, i) => {
+    const p = pt(i, Math.max(0.14, o.val) / max * R);
+    const c = color(o.a.color);
+    const node = s('g', { class: 'node', tabindex: 0, role: 'button', 'aria-label': `${o.a.name}, nivel ${o.li.level}, ${o.x.xp} XP` },
+      s('circle', { class: 'node-ring', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 10, fill: c, 'fill-opacity': '.28' }),
+      s('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 5.2, fill: c, stroke: '#FFFFFF', 'stroke-width': 1.8 }));
+    node.addEventListener('click', () => showInfo(o));
+    node.addEventListener('mouseenter', () => showInfo(o));
+    node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showInfo(o); } });
+    svg.append(node);
+
+    const l = pt(i, R + 24);
+    const anchor = l[2] > 0.25 ? 'start' : l[2] < -0.25 ? 'end' : 'middle';
+    const dy = l[3] > 0.3 ? 10 : l[3] < -0.3 ? -12 : -2;
+    const name = o.a.name.length > 13 ? o.a.name.slice(0, 12) + '…' : o.a.name;
+    const lbl = s('text', { class: 'lbl', x: l[0].toFixed(1), y: (l[1] + dy).toFixed(1), 'text-anchor': anchor, style: 'cursor:pointer' }, name);
+    const sub = s('text', { class: 'lbl-sub', x: l[0].toFixed(1), y: (l[1] + dy + 14).toFixed(1), 'text-anchor': anchor, style: 'cursor:pointer' }, 'Nv ' + o.li.level + (o.x.xp7 ? ' · +' + o.x.xp7 : ''));
+    lbl.addEventListener('click', () => showInfo(o));
+    sub.addEventListener('click', () => showInfo(o));
+    svg.append(lbl, sub);
+  });
+
+  return h('section', { class: 'card radar-card' },
+    h('div', { class: 'card-head' },
+      h('span', { class: 'card-name', style: 'flex:1' }, 'Equilibrio'),
+      h('div', { class: 'radar-legend' },
+        h('span', null, h('i'), 'Hoy'),
+        h('span', null, h('i', { class: 'prev-k' }), 'Hace 7 d'))),
+    svg,
+    readout);
 }
 
 function viewAmbitos() {
