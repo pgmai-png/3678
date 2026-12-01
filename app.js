@@ -1104,7 +1104,9 @@ function viewMisiones() {
   if (filteredArea) {
     const x = axp(filteredArea.id), li = levelInfo(x.xp, 25);
     out.push(h('section', { class: 'card area-detail-hero', vars: { '--c': color(filteredArea.color) } },
-      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
+      h('div', { class: 'sec-head', style: 'padding:0' },
+        h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + filteredArea.name, onclick: () => openSheet({ type: 'area', area: filteredArea }) }, icon('editar'))),
       h('div', { class: 'card-head' },
         aico(filteredArea, true),
         h('div', { style: 'flex:1;min-width:0' },
@@ -1386,7 +1388,11 @@ function radarCard() {
 function viewAmbitos() {
   const out = [h('div', { class: 'sec-head', style: 'align-items:flex-end' }, h('h1', { class: 'page-title' }, 'Habilidades'), btn('Añadir', () => openSheet({ type: 'area' }), { cls: 'sm', ico: 'mas' }))];
   if (!S.areas.length) { out.push(emptyBox('Sin habilidades', 'Cada habilidad tiene su nivel, su objetivo y sus hábitos.')); return out; }
-  out.push(radarCard());
+  if (S.areas.length >= 3) {
+    out.push(radarCard());
+    out.push(h('p', { class: 'small faint', style: 'text-align:center;padding:0 8px' }, 'Pulsa cualquier habilidad en el radar para abrir sus misiones, hábitos y ajustes.'));
+    return out;
+  }
   const today = dk();
   for (const a of S.areas) {
     const x = axp(a.id), li = levelInfo(x.xp, 25);
@@ -1400,11 +1406,10 @@ function viewAmbitos() {
       h('div', { class: 'card-head' }, aico(a, true), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, a.name), h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta sem.' + (activeCount ? ' · ' + activeCount + (activeCount === 1 ? ' misión' : ' misiones') : ''))), h('span', { class: 'lv' }, 'Nv ' + li.level), h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: () => openSheet({ type: 'area', area: a }) }, icon('editar'))),
       bar(li.pct, color(a.color), 'area' + a.id),
-      a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
-      Array.isArray(a.categories) && a.categories.length ? h('div', { class: 'cat-chips' },
-        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => openAreaMissions(a.id, cardEl, c) }, c))) : null);
+      a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : null);
     out.push(cardEl);
   }
+  out.push(h('p', { class: 'small faint', style: 'text-align:center;padding:0 8px' }, 'Añade al menos 3 habilidades para ver tu árbol de habilidades en radar.'));
   return out;
 }
 
