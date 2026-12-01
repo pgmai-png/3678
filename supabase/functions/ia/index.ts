@@ -11,7 +11,11 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const DAILY_AI_CALLS = 25; // por persona y día: protege la cuota gratuita compartida
+const DISCOVER_TIMEOUT_MS = 7000;
+const CALL_TIMEOUT_MS = 18000;
 const env = (k: string) => Deno.env.get(k) ?? "";
+const fetchWithTimeout = (url: string, init: RequestInit, ms: number) =>
+  fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
 
 class HttpError extends Error {
   constructor(public status: number, public code: string) { super(code); }
@@ -59,12 +63,12 @@ function openAICompat(id: string, base: string, key: string, opts: {
   return {
     id,
     models: () => discover(id, opts.pinned, async () => {
-      const r = await fetch(base + "/models", { headers });
+      const r = await fetchWithTimeout(base + "/models", { headers }, DISCOVER_TIMEOUT_MS);
       if (!r.ok) return [];
       const d = await r.json();
       return (d.data ?? []).map((m: { id: string }) => m.id);
     }, opts.rank, opts.fallback),
-    call: (model, prompt) => fetch(base + "/chat/completions", {
+    call: (model, prompt) => fetchWithTimeout(base + "/chat/completions", {
       method: "POST", headers,
       body: JSON.stringify({
         model, temperature: 0.4, max_tokens: 2000, response_format: { type: "json_object" },
@@ -73,7 +77,7 @@ function openAICompat(id: string, base: string, key: string, opts: {
           { role: "user", content: prompt },
         ],
       }),
-    }),
+    }, CALL_TIMEOUT_MS),
     text: (d) => d?.choices?.[0]?.message?.content ?? "",
   };
 }
@@ -84,7 +88,7 @@ function gemini(key: string): Provider {
   return {
     id: "gemini",
     models: () => discover("gemini", env("GEMINI_MODEL"), async () => {
-      const r = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { "x-goog-api-key": key } });
+      const r = await fetchWithTimeout(`${GEMINI}/models?pageSize=200`, { headers: { "x-goog-api-key": key } }, DISCOVER_TIMEOUT_MS);
       if (!r.ok) return [];
       const d = await r.json();
       return (d.models ?? [])
@@ -93,14 +97,14 @@ function gemini(key: string): Provider {
         .sort((a: string, b: string) => geminiVer(b) - geminiVer(a)); // más nuevo primero (sort es estable)
     }, byPatterns([/flash-lite(?!.*(preview|exp))/, /flash(?!.*(preview|exp))/, /flash-lite/, /flash/],
       /(image|tts|audio|live|thinking|embedding|vision)/), ["gemini-flash-lite-latest", "gemini-flash-latest"]),
-    call: (model, prompt) => fetch(`${GEMINI}/models/${model}:generateContent`, {
+    call: (model, prompt) => fetchWithTimeout(`${GEMINI}/models/${model}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1500 },
       }),
-    }),
+    }, CALL_TIMEOUT_MS),
     text: (d) => d?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "",
   };
 }
@@ -197,7 +201,7 @@ async function registro(db: Db, uid: string, text: string) {
     `Mínimo diario del usuario: ${prof?.day_goal ?? 40} XP.\n` +
     `ÁMBITOS: ${JSON.stringify(areas.map((a: Record<string, string>) => ({ id: a.id, nombre: a.name, objetivo: a.goal, contexto: a.context })))}\n` +
     `ÚLTIMOS REGISTROS: ${JSON.stringify((recent ?? []).map((r: Record<string, unknown>) => ({ ambito: names[r.area_id as string] ?? "?", texto: r.text, xp: r.xp, dia: r.day })))}\n` +
-    `NUEVO REGISTRO: """${text}"""\n\n` +
+    `NUEVO REGISTRO: ${JSON.stringify(text)}\n\n` +
     "Tarea: asigna el registro a uno o varios ámbitos (solo ids de la lista). Para cada uno, XP entero de 5 a 50 según esfuerzo y tiempo reales: " +
     "5 un gesto mínimo, 15 unos 30-45 minutos, 25 una sesión sólida de 1-2 h, 40-50 algo excepcional. No infles. " +
     "Si el texto es vago, puntúa bajo. Si no encaja en ningún ámbito o no describe algo hecho, devuelve entries vacío y explica en nota cómo reformularlo. " +
@@ -343,6 +347,8 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? "");
     if (!["registro", "misiones", "informe", "habitos"].includes(action)) throw new HttpError(400, "accion");
+    if (action === "registro" && cut(body.text, 600).trim().length < 3) throw new HttpError(400, "texto_corto");
+    if ((action === "misiones" || action === "habitos") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
     const { data: ok, error } = await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS });
     if (error) throw new HttpError(500, "bd_error");

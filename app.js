@@ -195,17 +195,21 @@ function remoteApi() {
   let refreshing = null;
   const save = v => { sess = v; v ? store.set('p3678_s', v) : store.del('p3678_s'); };
 
-  async function call(path, { method = 'GET', body, auth = true, headers = {} } = {}) {
+  async function call(path, { method = 'GET', body, auth = true, headers = {}, _retried = false } = {}) {
     if (auth && sess && sess.expires_at && sess.expires_at * 1000 - Date.now() < 60000) await refresh();
     const hd = { 'Content-Type': 'application/json', apikey: KEY, ...headers };
     hd.Authorization = 'Bearer ' + (auth && sess ? sess.access_token : KEY);
+    const ac = new AbortController();
+    const ms = path.startsWith('/functions/v1/ia') ? 45000 : 18000;
+    const timer = setTimeout(() => ac.abort(), ms);
     let r, text;
-    try { r = await fetch(URL + path, { method, headers: hd, body: body ? JSON.stringify(body) : undefined }); text = await r.text(); }
-    catch { throw new AppError(ERR.red); }
+    try { r = await fetch(URL + path, { method, headers: hd, body: body ? JSON.stringify(body) : undefined, signal: ac.signal }); text = await r.text(); }
+    catch (err) { throw new AppError(err && err.name === 'AbortError' ? 'La conexión tarda demasiado. Inténtalo de nuevo.' : ERR.red); }
+    finally { clearTimeout(timer); }
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-    if (r.status === 401 && auth && sess && !call.retrying) {
-      if (await refresh()) { call.retrying = true; try { return await call(path, { method, body, auth, headers }); } finally { call.retrying = false; } }
+    if (r.status === 401 && auth && sess && !_retried) {
+      if (await refresh()) return await call(path, { method, body, auth, headers, _retried: true });
       save(null); onSessionLost(); throw new AppError(ERR.sesion);
     }
     if (!r.ok) {
@@ -472,11 +476,15 @@ function demoApi() {
       }
       const week = addDays(today(), -6);
       const per = D.areas.map(a => ({ a, xp: D.entries.filter(e => e.area_id === a.id && e.day >= week).reduce((s2, e) => s2 + e.xp, 0) })).sort((x, y) => x.xp - y.xp);
+      const byDay = {};
+      for (const e of D.entries) if (e.day >= week) byDay[e.day] = (byDay[e.day] || 0) + e.xp;
+      const gFn = goalFn(D.goals, D.profile ? D.profile.day_goal : 40);
+      const diasCumplidos = Object.entries(byDay).filter(([day, x]) => x >= gFn(day)).length;
       const data = {
         descuidadoId: per[0].a.id, motivo: `Solo ${per[0].xp} XP en los últimos 7 días.`,
-        resumen: 'Modo demo: este informe se calcula con reglas simples. Con la IA real recibirás un análisis redactado a partir de tus registros.',
+        resumen: `Modo demo: has cumplido ${diasCumplidos} de los últimos 7 días. Este informe se calcula con reglas simples; con la IA real recibirás un análisis redactado a partir de tus registros.`,
         prioridades: per.slice(0, 3).map(p => ({ areaId: p.a.id, accion: `Reserva dos bloques de 30 minutos para ${p.a.name.toLowerCase()} esta semana.` })),
-        foco: `Sube ${per[0].a.name} sin dejar caer lo que ya va bien.`, diasCumplidos: 0
+        foco: `Sube ${per[0].a.name} sin dejar caer lo que ya va bien.`, diasCumplidos
       };
       const row = { id: uid(), data, created_at: new Date().toISOString() };
       D.analyses.push(row); save(); return { analysis: row };
@@ -629,7 +637,21 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', diarioArea: 'all', diarioLimit: 30, sheet: null, authMode: 'in', authMsg: '', authErr: '', obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+
+function applyTheme(mode = ui.theme) {
+  ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+  store.set('p3678_theme', ui.theme);
+  if (ui.theme === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = ui.theme;
+}
+applyTheme();
+
+const ST_LABEL = { met: 'Cumplido (+1%)', frozen: 'Salvado con comodín', miss: 'Fallado (−1%)', pending: 'En juego hoy', pre: 'Antes de empezar', fut: 'Próximamente' };
+function dayReadoutText(k, p) {
+  if (!p) return [h('b', null, dateLabel(k)), h('span', null, k > dk() ? ST_LABEL.fut : ST_LABEL.pre)];
+  return [h('b', null, dateLabel(k) + ' · ' + p.xp + ' / ' + p.goal + ' XP'), h('span', { class: p.st === 'met' ? 'up' : p.st === 'miss' ? 'down' : '' }, ST_LABEL[p.st] || '')];
+}
 
 const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
 const mySeries = () => computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : dk(), goalFn(S.goals, S.me ? S.me.day_goal : 40));
@@ -819,11 +841,29 @@ function viewHoy() {
 
   // Estado del día
   const left = Math.max(0, goal - ser.todayXp);
+  const stripReadout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
   const strip = [];
   for (let i = 20; i >= 0; i--) {
     const k = addDays(dk(), -i);
     const p = ser.list.find(x => x.k === k);
-    strip.push(h('i', { class: p ? p.st : 'pre', title: dateLabel(k) + ': ' + (p ? p.xp + ' XP' : 'antes de empezar') }));
+    const cell = h('i', {
+      class: p ? p.st : 'pre',
+      tabindex: 0,
+      role: 'button',
+      'aria-label': dateLabel(k) + ': ' + (p ? p.xp + ' XP' : 'antes de empezar'),
+      title: dateLabel(k) + ': ' + (p ? p.xp + ' XP' : 'antes de empezar')
+    });
+    const pick = () => {
+      const was = cell.classList.contains('sel');
+      strip.forEach(c => c.classList.remove('sel'));
+      if (was) { stripReadout.hidden = true; return; }
+      cell.classList.add('sel');
+      stripReadout.replaceChildren(...dayReadoutText(k, p));
+      stripReadout.hidden = false;
+    };
+    cell.addEventListener('click', pick);
+    cell.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    strip.push(cell);
   }
   const meter = h('div', { class: 'meter' + (ser.todayMet ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': goal, 'aria-valuenow': Math.min(goal, ser.todayXp), 'aria-label': 'XP de hoy frente al mínimo diario' }, h('i'));
   grow(meter.firstChild, 'today', ser.todayXp / goal * 100);
@@ -836,7 +876,8 @@ function viewHoy() {
       h('span', { class: 'chip' }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
       h('span', { class: 'chip' }, icon('copo'), h('b', null, ser.freezes), ser.freezes === 1 ? ' comodín' : ' comodines'),
       ser.todayXp >= DAY_CAP - 60 ? h('span', { class: 'chip bad' }, 'Tope: ' + (DAY_CAP - ser.todayXp) + ' XP') : null),
-    h('div', { class: 'strip', 'aria-label': 'Últimos 21 días' }, strip),
+    h('div', { class: 'strip', 'aria-label': 'Últimos 21 días (toca un día para ver detalle)' }, strip),
+    stripReadout,
     h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy'))));
 
   // Hábitos
@@ -861,7 +902,13 @@ function viewHoy() {
   const ta = h('textarea', { id: 'log-text', rows: 3, maxlength: 600, placeholder: 'Ej.: estudié 2 h de Contabilidad y salí a correr 40 minutos' });
   ta.value = ui.draft;
   const go = btn('Puntuar', () => submitLog(), { busy: ui.busy.log, ico: 'chispa', id: 'log-go' });
-  const sync = () => { go.disabled = ui.busy.log || ui.draft.trim().length < 3; };
+  const cnt = h('span');
+  const sync = () => {
+    const len = ui.draft.length;
+    go.disabled = ui.busy.log || ui.draft.trim().length < 3;
+    cnt.textContent = len ? len + ' / 600' : '';
+    cnt.className = len >= 540 ? 'warn' : '';
+  };
   ta.addEventListener('input', e => { ui.draft = e.target.value; store.set('p3678_draft', ui.draft); sync(); });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitLog(); });
   sync();
@@ -870,6 +917,7 @@ function viewHoy() {
     h('div', { class: 'composer' },
       h('label', { for: 'log-text', class: 'label', style: 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)' }, 'Describe lo que has hecho'),
       ta,
+      h('div', { class: 'composer-meta' }, h('span', null, 'Ctrl+Enter para enviar'), cnt),
       h('div', { class: 'composer-foot' },
         h('span', { class: 'small faint', style: 'flex:1;min-width:160px' }, DEMO ? 'Modo demo: puntuación aproximada sin IA.' : 'La IA lo reparte entre tus ámbitos y puntúa el esfuerzo real.'),
         h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('Sin IA', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
@@ -1087,16 +1135,24 @@ function wheel(items, spin) {
   return h('div', { class: 'wheel-wrap' }, h('span', { class: 'wheel-pin', 'aria-hidden': 'true' }), svg);
 }
 async function doSpin() {
+  const lid = S.leagueId;
   try {
-    const sp = await act('spin', () => api.spin(S.leagueId), { reload: false });
-    const items = S.league.punishments;
+    const sp = await act('spin', () => api.spin(lid), { reload: false });
+    if (!S.league || S.league.id !== lid) return;
+    const items = S.league.punishments || [];
+    if (!items.length) { S.league.spin = sp; render(); toast('Castigo: ' + sp.result); return; }
     const g = document.getElementById('wheel');
     S.league.spin = null; render();
     const g2 = document.getElementById('wheel');
     const i = Math.max(0, items.findIndex(p => p.text === sp.result));
     const target = 360 * 6 - ((i + 0.5) / items.length) * 360;
     if (g2) { g2.getBoundingClientRect(); g2.style.transform = `rotate(${target}deg)`; }
-    setTimeout(() => { S.league.spin = sp; render(); toast('Castigo: ' + sp.result); }, g || g2 ? 4300 : 0);
+    setTimeout(() => {
+      if (!S.league || S.league.id !== lid) return;
+      S.league.spin = sp;
+      if (ui.tab === 'liga') render();
+      toast('Castigo: ' + sp.result);
+    }, g || g2 ? 4300 : 0);
   } catch { /* ya avisado */ }
 }
 
@@ -1141,14 +1197,29 @@ function viewAmbitos() {
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
       h('div', { class: 'habit-list' },
-        habits.map(hb => h('div', { class: 'habit-line' }, h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days))), h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'))),
+        habits.map(hb => {
+          const w7 = addDays(dk(), -6);
+          const done7 = new Set(S.entries.filter(e => e.habit_id === hb.id && e.day >= w7).map(e => e.day)).size;
+          return h('div', { class: 'habit-line' },
+            h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days) + (done7 ? ' · ' + done7 + '/7 sem.' : ''))),
+            h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'));
+        }),
         h('div', { class: 'actions', style: 'margin-top:4px' },
           btn('Hábito', () => openSheet({ type: 'habit', area: a.id }), { cls: 'sm line', ico: 'mas' }),
           btn('Sugerir con IA', () => act('sug' + a.id, () => api.ia('habitos', { area_id: a.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: a.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + a.id] })))));
   }
   // Diario
-  const list = S.entries.filter(e => ui.diarioArea === 'all' || e.area_id === ui.diarioArea);
-  out.push(h('section', { class: 'sec' }, secHead('Diario'),
+  const q = ui.diarioQuery.trim().toLowerCase();
+  const list = S.entries.filter(e => {
+    if (ui.diarioArea !== 'all' && e.area_id !== ui.diarioArea) return false;
+    if (!q) return true;
+    const a = areaById(e.area_id);
+    return (e.text || '').toLowerCase().includes(q) || (e.feedback || '').toLowerCase().includes(q) || (a && a.name.toLowerCase().includes(q));
+  });
+  const searchInp = h('input', { type: 'text', id: 'diario-q', value: ui.diarioQuery, placeholder: 'Buscar en el diario…', 'aria-label': 'Buscar en el diario', oninput: e => { ui.diarioQuery = e.target.value; ui.diarioLimit = 30; render(); } });
+  out.push(h('section', { class: 'sec' }, secHead('Diario', q ? h('span', { class: 'mono-label' }, list.length + (list.length === 1 ? ' resultado' : ' resultados')) : null),
+    h('div', { class: 'search-wrap' }, searchInp,
+      ui.diarioQuery ? h('button', { type: 'button', class: 'search-clear', 'aria-label': 'Limpiar búsqueda', onclick: () => { ui.diarioQuery = ''; ui.diarioLimit = 30; render(); } }, icon('cerrar')) : null),
     h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar diario' },
       h('button', { type: 'button', 'aria-pressed': ui.diarioArea === 'all' ? 'true' : 'false', onclick: () => { ui.diarioArea = 'all'; ui.diarioLimit = 30; render(); } }, 'Todo'),
       S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.diarioArea === a.id ? 'true' : 'false', onclick: () => { ui.diarioArea = a.id; ui.diarioLimit = 30; render(); } }, a.name))),
@@ -1237,10 +1308,14 @@ function viewTu() {
   const gv = h('span', { class: 'num' }, goal + ' XP');
   const gr = h('input', { type: 'range', id: 'set-goal', min: 10, max: 200, step: 5, value: goal, oninput: e => { goal = Number(e.target.value); gv.textContent = goal + ' XP'; } });
   const sw = h('div', { class: 'pick', role: 'group', 'aria-label': 'Tu color' }, PALETTE.map((c, i) => h('button', { type: 'button', class: 'sw', vars: { '--c': c }, 'aria-label': 'Color ' + (i + 1), 'aria-pressed': i === col ? 'true' : 'false', onclick: e => { col = i; sw.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false')); e.preventDefault(); } })));
+  const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tema de la app' },
+    [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, lbl]) =>
+      h('button', { type: 'button', 'aria-pressed': ui.theme === k ? 'true' : 'false', onclick: () => { applyTheme(k); render(); } }, lbl)));
   out.push(h('section', { class: 'sec' }, secHead('Ajustes'),
     h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
       field('Nombre en la liga', nm, 'set-name'),
       h('div', null, h('span', { class: 'label' }, 'Color'), sw),
+      h('div', null, h('span', { class: 'label' }, 'Aspecto'), themeSeg),
       h('div', null, h('label', { for: 'set-goal' }, 'Mínimo diario para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
       btn('Guardar', null, { type: 'submit', busy: ui.busy.set }))));
 
@@ -1253,8 +1328,23 @@ function viewTu() {
       : btn('Instalar 3678%', async () => { ui.installEvt.prompt(); await ui.installEvt.userChoice.catch(() => {}); ui.installEvt = null; render(); }, { cls: 'ghost', ico: 'compartir' })));
 
   // Cuenta
+  const exportJson = () => {
+    const payload = {
+      app: '3678%', exported_at: new Date().toISOString(),
+      profile: S.me, areas: S.areas, habits: S.habits, missions: S.missions,
+      entries: S.entries, days: S.days, goals: S.goals, analysis: S.analysis
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `3678-backup-${dk()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('Copia descargada', 'good');
+  };
   out.push(h('section', { class: 'sec' }, secHead('Cuenta'),
     h('div', { class: 'actions' },
+      btn('Exportar datos', exportJson, { cls: 'ghost', ico: 'compartir' }),
       DEMO ? btn('Reiniciar demo', () => openSheet({ type: 'confirm', title: 'Reiniciar la demo', text: 'Se borran todos los datos de prueba de este navegador.', ok: 'Reiniciar', danger: true, run: async () => { api.reset(); S.me = null; await loadAll(); render(); } }), { cls: 'line' })
         : btn('Cerrar sesión', async () => { await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
       DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus ámbitos, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
@@ -1361,7 +1451,7 @@ function yearCurves() {
 // ─── Acceso y bienvenida ─────────────────────────────────────────────────────
 function viewAuth() {
   const mode = ui.authMode;
-  const email = h('input', { type: 'email', id: 'au-email', autocomplete: 'email', required: true, placeholder: 'tu@email.com' });
+  const email = h('input', { type: 'email', id: 'au-email', autocomplete: 'email', required: true, placeholder: 'tu@email.com', value: ui.authEmail, oninput: e => { ui.authEmail = e.target.value; } });
   const pass = h('input', { type: 'password', id: 'au-pass', autocomplete: mode === 'up' ? 'new-password' : 'current-password', required: mode !== 'reset', minlength: 6, placeholder: 'Mínimo 6 caracteres' });
   const showPw = h('button', { type: 'button', class: 'link', style: 'align-self:flex-end;margin-top:-6px', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; showPw.textContent = pass.type === 'password' ? 'Mostrar contraseña' : 'Ocultar contraseña'; } }, 'Mostrar contraseña');
   const submit = async e => {
@@ -1436,10 +1526,19 @@ function closeSheet() { ui.sheet = null; renderSheet(); if (lastFocus && lastFoc
 function renderSheet() {
   const root = document.getElementById('sheet');
   const sh = ui.sheet;
+  document.body.classList.toggle('sheet-open', !!sh);
   if (!sh) { root.replaceChildren(); return; }
   const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest };
   const content = builders[sh.type](sh);
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const focusables = [...panel.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])')];
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   root.replaceChildren(h('div', { class: 'scrim', onclick: e => { if (e.target === e.currentTarget && sh.type !== 'password') closeSheet(); } }, panel));
   const f = panel.querySelector('input,textarea,select') || panel.querySelector('button');
   if (f) setTimeout(() => f.focus(), 30);
@@ -1576,6 +1675,7 @@ function yearCard(ser) {
   const endSun = addDays(t, 7 - isoDow(t));
   const start = addDays(endSun, -(53 * 7) + 1);
   const cells = [], months = [];
+  const yearReadout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
   let col = 0;
   for (let k = start; k <= endSun; k = addDays(k, 1)) {
     if (isoDow(k) === 1) { if (Number(k.slice(8)) <= 7) months.push(h('span', { style: `left:${col * 13}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3))); col++; }
@@ -1583,7 +1683,16 @@ function yearCard(ser) {
     let cls = 'pre';
     if (k > t) cls = 'fut';
     else if (p) cls = p.st === 'met' ? (p.xp >= p.goal * 2 ? 'met3' : p.xp >= p.goal * 1.5 ? 'met2' : 'met') : p.st;
-    cells.push(h('i', { class: cls, title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') }));
+    const cell = h('i', { class: cls, title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') });
+    cell.addEventListener('click', () => {
+      const was = cell.classList.contains('sel');
+      cells.forEach(c => c.classList.remove('sel'));
+      if (was) { yearReadout.hidden = true; return; }
+      cell.classList.add('sel');
+      yearReadout.replaceChildren(...dayReadoutText(k, p));
+      yearReadout.hidden = false;
+    });
+    cells.push(cell);
   }
   const grid = h('div', { class: 'year-grid' }, cells);
   const scroller = h('div', { class: 'year-scroll' }, h('div', { class: 'year-months' }, months), grid);
@@ -1593,6 +1702,7 @@ function yearCard(ser) {
     h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'), h('span', { class: 'mono-label' }, ser.met + ' / 365')),
     h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} días · ${ser.frozen} comodines usados`),
     scroller,
+    yearReadout,
     h('div', { class: 'strip-legend' }, h('span', { class: 'key' }, h('i', { class: 'y1' }), 'Cumplido', h('i', { class: 'y3' }), 'Doble', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado')));
 }
 
@@ -1633,14 +1743,18 @@ async function toggleHabit(hb, ev) {
   const t = dk();
   const before = { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
   if (!done) {
-    if ((S.days[t] || 0) + 1 > DAY_CAP) return toast(ERR.tope_diario);
-    S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: hb.xp, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
-    S.days[t] = (S.days[t] || 0) + hb.xp;
-    popXp(ev, hb.xp);
+    const rem = DAY_CAP - (S.days[t] || 0);
+    if (rem <= 0) return toast(ERR.tope_diario);
+    const add = Math.min(hb.xp, rem);
+    S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
+    S.days[t] = (S.days[t] || 0) + add;
+    popXp(ev, add);
     if (navigator.vibrate) navigator.vibrate(10);
   } else {
+    const prev = S.entries.find(e => e.habit_id === hb.id && e.day === t);
+    const sub = prev ? prev.xp : hb.xp;
     S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
-    S.days[t] = Math.max(0, (S.days[t] || 0) - hb.xp);
+    S.days[t] = Math.max(0, (S.days[t] || 0) - sub);
   }
   render();
   try {

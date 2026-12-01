@@ -14,8 +14,18 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const SITE = "https://pgmai-png.github.io/3678/";
+const CRON_CONCURRENCY = 8;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ea.length; i++) diff |= ea[i] ^ eb[i];
+  return diff === 0;
+}
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const admin = createClient(URL_, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -81,13 +91,17 @@ async function cron() {
     byUser.set(r.user_id, u);
   }
   let sent = 0, removed = 0;
-  for (const u of byUser.values()) {
-    const missing = u.goal - u.xp;
-    const body = u.xp === 0
-      ? `Hoy aún no has sumado nada. Con ${u.goal} XP tu índice sube un 1%.`
-      : `Te faltan ${missing} XP para sumar el 1% de hoy.`;
-    const r = await send(u.subs, { title: `3678% · quedan ${left} h`, body, url: SITE, tag: "recordatorio" });
-    sent += r.sent; removed += r.removed;
+  const users = [...byUser.values()];
+  for (let i = 0; i < users.length; i += CRON_CONCURRENCY) {
+    const batch = users.slice(i, i + CRON_CONCURRENCY);
+    const results = await Promise.all(batch.map((u) => {
+      const missing = u.goal - u.xp;
+      const body = u.xp === 0
+        ? `Hoy aún no has sumado nada. Con ${u.goal} XP tu índice sube un 1%.`
+        : `Te faltan ${missing} XP para sumar el 1% de hoy.`;
+      return send(u.subs, { title: `3678% · quedan ${left} h`, body, url: SITE, tag: "recordatorio" });
+    }));
+    for (const r of results) { sent += r.sent; removed += r.removed; }
   }
   return { hour, users: byUser.size, sent, removed };
 }
@@ -103,7 +117,8 @@ Deno.serve(async (req) => {
 
     if (action === "cron") {
       const expected = await secret("cron");
-      if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "no_permitido" }, 403);
+      const provided = req.headers.get("x-cron-secret") ?? "";
+      if (!expected || !timingSafeEqual(provided, expected)) return json({ error: "no_permitido" }, 403);
       return json(await cron());
     }
 

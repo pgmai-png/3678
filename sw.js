@@ -2,10 +2,17 @@
 // Caché del shell con estrategia network-first: con red siempre se sirve lo último;
 // sin red (o si tarda más de 4 s y hay copia exacta), la copia guardada.
 // Solo intercepta GET del propio sitio dentro de su ámbito. Supabase y las fuentes van directas.
-const CACHE = 'p3678-shell-v2';
+const CACHE = 'p3678-shell-v3';
 const SCOPE = self.registration.scope;
+const PRECACHE = ['./', 'index.html', 'styles.css?v=12', 'app.js?v=17', 'config.js?v=2', 'manifest.json', 'icon.svg', 'icon-192.png'];
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', e => {
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(c => Promise.allSettled(PRECACHE.map(u => c.add(new Request(u, { cache: 'reload' })))))
+      .then(() => self.skipWaiting())
+  );
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(k => k.startsWith('p3678-shell-') && k !== CACHE).map(k => caches.delete(k))))
@@ -56,7 +63,9 @@ self.addEventListener('push', e => {
 // Al tocar el aviso: si la app ya está abierta se enfoca; si no, se abre
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || SCOPE;
+  const raw = (e.notification.data && e.notification.data.url) || SCOPE;
+  let url = SCOPE;
+  try { const parsed = new URL(raw, SCOPE).href; if (parsed.startsWith(SCOPE)) url = parsed; } catch { /* usar SCOPE */ }
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     for (const c of list) if (c.url.startsWith(SCOPE) && 'focus' in c) return c.focus();
     return self.clients.openWindow(url);
