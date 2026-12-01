@@ -561,3 +561,14 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 @media (prefers-reduced-motion:reduce){
   .perfil-settings-btn,.perfil-settings-btn:hover,.perfil-settings-btn:active,.perfil-settings-btn:hover .area-arr{transform:none!important;transition:none!important}
 }
+
+/* ─── v9: Compromisos (misiones innegociables) ─── */
+.row.pledge{background:color-mix(in srgb,var(--down) 6%,transparent);box-shadow:inset 3px 0 0 var(--down)}
+.pledge-tag{font:600 10px var(--f-mono);letter-spacing:.03em;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:var(--down-soft);border:1px solid color-mix(in srgb,var(--down) 28%,transparent);color:var(--down)}
+.pledge-toggle{width:100%;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--s2);color:var(--t1);transition:border-color .18s var(--ease),background-color .18s var(--ease)}
+.pledge-toggle.on{border-color:color-mix(in srgb,var(--down) 55%,transparent);background:color-mix(in srgb,var(--down) 10%,var(--s1))}
+.pledge-switch{width:40px;height:24px;border-radius:99px;background:var(--s3);position:relative;flex:0 0 auto;transition:background-color .2s var(--ease)}
+.pledge-switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s var(--ease)}
+.pledge-toggle.on .pledge-switch{background:var(--down)}
+.pledge-toggle.on .pledge-switch::after{transform:translateX(16px)}
+.btn.danger-solid{background:linear-gradient(180deg,color-mix(in srgb,var(--down) 90%,#ff9a9d),var(--down));color:#fff;box-shadow:0 6px 16px -6px color-mix(in srgb,var(--down) 65%,transparent)}

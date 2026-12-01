@@ -72,6 +72,7 @@ const ERR = {
   demasiadas_misiones: 'Tienes 15 misiones activas. Completa o descarta alguna antes.',
   mision_caducada: 'Esa misión ya ha caducado.',
   mision_invalida: 'Esa misión ya no está activa.',
+  compromiso_activo: 'Un compromiso no se puede descartar: o lo cumples o baja tu progreso −1%.',
   habito_invalido: 'Ese hábito ya no está activo.',
   texto_corto: 'Escribe un poco más sobre lo que has hecho.',
   no_borrable: 'Solo puedes borrar registros de hoy.',
@@ -290,7 +291,7 @@ function remoteApi() {
     toggleHabit: id => rpc('toggle_habit', { p_habit: id }),
     manualEntry: (area, text, minutes) => rpc('add_manual_entry', { p_area: area, p_text: text, p_minutes: minutes }),
     deleteEntry: id => rpc('delete_entry', { p_id: id }),
-    createMission: (area, kind, title, category = '') => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title, p_category: category || '' }),
+    createMission: (area, kind, title, category = '', pledge = false) => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title, p_category: category || '', p_pledge: !!pledge }),
     completeMission: id => rpc('complete_mission', { p_id: id }),
     discardMission: id => rpc('discard_mission', { p_id: id }),
     ia: (action, payload) => call('/functions/v1/ia', { method: 'POST', body: { action, ...payload } }),
@@ -338,10 +339,10 @@ function demoApi() {
     D.entries.push(e);
     return e;
   }
-  function addMission(area, kind, title, detail, xp, source, category = '') {
+  function addMission(area, kind, title, detail, xp, source, category = '', pledge = false) {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
-    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
+    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
     return m;
   }
@@ -430,7 +431,7 @@ function demoApi() {
       const e = D.entries.find(x => x.id === id && x.kind === 'registro' && x.day === today()); if (!e) fail('no_borrable');
       D.entries = D.entries.filter(x => x !== e); save();
     },
-    async createMission(area, kind, title, category = '') { await wait(); const m = addMission(area, kind, title, '', { diaria: 10, semanal: 30, reto: 60 }[kind], 'manual', category); save(); return m; },
+    async createMission(area, kind, title, category = '', pledge = false) { await wait(); const m = addMission(area, kind, title, '', { diaria: 10, semanal: 30, reto: 60 }[kind], 'manual', category, pledge); save(); return m; },
     async completeMission(id) {
       await wait();
       const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'activa') fail('mision_invalida');
@@ -438,7 +439,7 @@ function demoApi() {
       const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
       m.status = 'hecha'; m.done_at = new Date().toISOString(); save(); return { xp: e.xp };
     },
-    async discardMission(id) { await wait(); const m = D.missions.find(x => x.id === id); if (m && m.status === 'activa') m.status = 'descartada'; save(); },
+    async discardMission(id) { await wait(); const m = D.missions.find(x => x.id === id); if (m && m.status === 'activa') { if (m.pledge) fail('compromiso_activo'); m.status = 'descartada'; } save(); },
     async ia(action, payload) {
       await wait(900);
       if (!D.areas.length) fail('sin_ambitos');
@@ -610,9 +611,9 @@ const api = DEMO ? demoApi() : remoteApi();
 // ─── Cálculos ────────────────────────────────────────────────────────────────
 // Índice compuesto: cada día cumplido ×1,01; cada día fallado ×0,99, salvo que haya comodín.
 // Comodines: empiezas con 1 y ganas 1 por cada 7 días seguidos (máximo 2). Se gastan solos.
-function computeSeries(dayMap, start, goal, today = dk()) {
+function computeSeries(dayMap, start, goal, today = dk(), penalties = null) {
   const gf = typeof goal === 'function' ? goal : () => goal;
-  let idx = 1, streak = 0, best = 0, freezes = 1, met = 0, miss = 0, frozen = 0;
+  let idx = 1, streak = 0, best = 0, freezes = 1, met = 0, miss = 0, frozen = 0, missedPledges = 0;
   const list = [];
   if (!start || start > today) start = today;
   if (diffDays(start, today) > 800) start = addDays(today, -800);
@@ -624,12 +625,14 @@ function computeSeries(dayMap, start, goal, today = dk()) {
     else if (k === today) st = 'pending';
     else if (freezes > 0) { st = 'frozen'; freezes--; frozen++; }
     else { st = 'miss'; idx *= 0.99; miss++; streak = 0; }
+    const pen = k < today && penalties ? (penalties[k] || 0) : 0;
+    if (pen > 0) { idx *= Math.pow(0.99, pen); missedPledges += pen; }
     best = Math.max(best, streak);
-    list.push({ k, xp, st, idx, goal: g });
+    list.push({ k, xp, st, idx, goal: g, pen });
   }
   const n = met + miss + frozen;
   const todayXp = dayMap[today] || 0;
-  return { list, idx, streak, best, freezes, met, miss, frozen, n, dayN: list.length, todayXp, todayMet: todayXp >= gf(today), todayGoal: gf(today) };
+  return { list, idx, streak, best, freezes, met, miss, frozen, missedPledges, n, dayN: list.length, todayXp, todayMet: todayXp >= gf(today), todayGoal: gf(today) };
 }
 const lvl = (xp, k) => Math.floor((1 + Math.sqrt(1 + 4 * Math.max(0, xp) / k)) / 2);
 function levelInfo(xp, k) {
@@ -657,7 +660,11 @@ function dayReadoutText(k, p) {
 }
 
 const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
-const mySeries = () => computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : dk(), goalFn(S.goals, S.me ? S.me.day_goal : 40));
+const mySeries = () => {
+  const t = dk(), pen = {};
+  for (const m of S.missions) if (m.pledge && m.status === 'activa' && m.expires_on < t) pen[m.expires_on] = (pen[m.expires_on] || 0) + 1;
+  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, goalFn(S.goals, S.me ? S.me.day_goal : 40), t, pen);
+};
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
 const habitDone = id => S.entries.some(e => e.habit_id === id && e.day === dk());
@@ -1073,16 +1080,16 @@ function missionRow(m) {
   const a = areaById(m.area_id);
   const left = diffDays(dk(), m.expires_on);
   const exp = left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días';
-  return h('div', { class: 'row' },
-    h('button', { class: 'check', type: 'button', vars: { '--c': color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); if (navigator.vibrate) navigator.vibrate(10); return r; }, { ok: r => '+' + r.xp + ' XP · misión cumplida' }).catch(() => {}) },
+  return h('div', { class: 'row' + (m.pledge ? ' pledge' : '') },
+    h('button', { class: 'check', type: 'button', vars: { '--c': m.pledge ? 'var(--down)' : color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); if (navigator.vibrate) navigator.vibrate(10); return r; }, { ok: r => '+' + r.xp + ' XP · ' + (m.pledge ? 'compromiso cumplido' : 'misión cumplida') }).catch(() => {}) },
       s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
       m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
-      h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
+      h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
     h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
       h('span', { class: 'row-xp' }, '+' + m.xp),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
+      m.pledge ? null : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
 }
 
 function viewMisiones() {
@@ -1136,15 +1143,24 @@ function viewMisiones() {
     h('div', { class: 'actions' },
       btn('Generar con IA', () => act('gen', async () => { await api.ia('misiones', { area_id: genArea.id, category: selectedCat }); toast('3 misiones nuevas en ' + genArea.name + (selectedCat ? ' · ' + selectedCat : '')); }).catch(() => {}), { busy: ui.busy.gen, ico: 'chispa' }),
       btn('A mano', () => openSheet({ type: 'mission', area: genArea.id, category: selectedCat }), { cls: 'ghost' }))));
-  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Retos']];
+  const pledges = active.filter(m => m.pledge);
+  const normal = active.filter(m => !m.pledge);
+  const missedPledges = S.missions.filter(m => m.pledge && m.status === 'activa' && m.expires_on < t && (!filteredArea || m.area_id === filteredArea.id)).slice(0, 6);
   let any = false;
+  if (pledges.length) {
+    any = true;
+    out.push(h('section', { class: 'sec' }, secHead('Compromisos', h('span', { class: 'mono-label down' }, pledges.length + ' · −1% si falla')), h('div', { class: 'list' }, pledges.map(missionRow))));
+  }
+  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Retos']];
   for (const [kind, title] of groups) {
-    const list = active.filter(m => m.kind === kind);
+    const list = normal.filter(m => m.kind === kind);
     if (!list.length) continue;
     any = true;
     out.push(h('section', { class: 'sec' }, secHead(title, h('span', { class: 'mono-label' }, list.length)), h('div', { class: 'list' }, list.map(missionRow))));
   }
   if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero una habilidad.'));
+  if (missedPledges.length) out.push(h('details', null, h('summary', { class: 'down' }, 'Compromisos incumplidos (' + missedPledges.length + ')'),
+    h('div', { class: 'list' }, missedPledges.map(m => h('div', { class: 'row pledge' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'pledge-tag' }, '−1%'), h('span', null, 'Caducó ' + dateLabel(m.expires_on)))), h('span', { class: 'row-xp down' }, '−1%'))))));
   if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
     h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.category ? h('span', { class: 'cat-pill' }, m.category) : null, m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
   if (filteredArea) {
@@ -1458,7 +1474,8 @@ function viewProgreso() {
       ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
         : h('span', { class: 'hc' }, icon('reloj'), 'Hoy en juego · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
       yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
-      yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null),
+      yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null,
+      ser.missedPledges ? h('span', { class: 'hc down' }, '▼ −' + ser.missedPledges + '% por compromiso' + (ser.missedPledges > 1 ? 's' : '')) : null),
     h('p', { class: 'hero-sub' }, ser.n === 0
       ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
       : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
@@ -1842,7 +1859,7 @@ function sheetManual(sh) {
 }
 
 function sheetMission(sh) {
-  const st = sh.st || (sh.st = { title: '', kind: 'semanal', area: sh.area || (S.areas[0] && S.areas[0].id), category: sh.category || '' });
+  const st = sh.st || (sh.st = { title: '', kind: 'semanal', area: sh.area || (S.areas[0] && S.areas[0].id), category: sh.category || '', pledge: false });
   const curArea = areaById(st.area);
   const cats = curArea && Array.isArray(curArea.categories) ? curArea.categories : [];
   if (st.category && !cats.includes(st.category)) st.category = '';
@@ -1852,11 +1869,17 @@ function sheetMission(sh) {
     h('option', { value: '', selected: !st.category ? 'selected' : null }, 'General (sin categoría)'),
     cats.map(c => h('option', { value: c, selected: st.category === c ? 'selected' : null }, c))) : null;
   const xp = { diaria: 10, semanal: 30, reto: 60 };
+  const pledgeToggle = h('button', { type: 'button', class: 'pledge-toggle' + (st.pledge ? ' on' : ''), 'aria-pressed': st.pledge ? 'true' : 'false', onclick: () => { st.pledge = !st.pledge; renderSheet(); } },
+    h('div', { style: 'flex:1;min-width:0;text-align:left' },
+      h('div', { style: 'font-weight:700;font-size:14px' }, 'Compromiso (innegociable)'),
+      h('div', { class: 'small faint', style: 'margin-top:2px' }, st.pledge ? 'No se puede descartar. Si caduca sin cumplirse, te baja el progreso −1%.' : 'Opcional: si lo activas y no lo cumples a tiempo, tu progreso baja −1%.')),
+    h('span', { class: 'pledge-switch', 'aria-hidden': 'true' }));
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
-      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP'))))),
-    btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim(), st.category)); }, { cls: 'block', busy: ui.busy.ms })];
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP')))),
+      pledgeToggle),
+    btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim(), st.category, st.pledge), { ok: st.pledge ? 'Compromiso sellado' : null }); }, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms })];
 }
 
 
