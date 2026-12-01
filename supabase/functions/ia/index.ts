@@ -225,28 +225,36 @@ async function registro(db: Db, uid: string, text: string) {
   return { items, nota: items.length ? "" : capped ? "tope_diario" : cut(out.nota, 400) };
 }
 
-async function misiones(db: Db, uid: string, areaId: string) {
-  const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
+async function misiones(db: Db, uid: string, areaId: string, category = "") {
+  const { data: area } = await db.from("areas").select("id,name,goal,context,categories").eq("id", areaId).eq("user_id", uid).single();
   if (!area) throw new HttpError(400, "ambito_invalido");
+  const cat = cut(category, 30).trim();
+  const cats: string[] = Array.isArray(area.categories) ? area.categories : [];
   const [{ data: recent }, { data: active }] = await Promise.all([
     db.from("entries").select("text,xp,day").eq("user_id", uid).eq("area_id", areaId).order("created_at", { ascending: false }).limit(10),
     db.from("missions").select("title").eq("user_id", uid).eq("status", "activa").gte("expires_on", madridToday()),
   ]);
+  const catNote = cat
+    ? `CATEGORÍA ELEGIDA: "${cat}" (las 3 misiones deben centrarse específicamente en esta categoría).\n`
+    : cats.length ? `CATEGORÍAS DEL ÁMBITO (opcional): ${JSON.stringify(cats)}. Si encaja, asigna "categoria" a una de ellas (o "" si es general).\n` : "";
   const prompt =
     `Eres el motor de misiones de 3678%, una app de progreso personal. Hoy es ${madridToday()}.\n` +
     `ÁMBITO: ${JSON.stringify({ nombre: area.name, objetivo: area.goal, contexto: area.context })}\n` +
+    catNote +
     `ÚLTIMOS REGISTROS DEL ÁMBITO: ${JSON.stringify(recent ?? [])}\n` +
     `MISIONES ACTIVAS (no las repitas): ${JSON.stringify((active ?? []).map((m: { title: string }) => m.title))}\n\n` +
     "Propón exactamente 3 misiones concretas, medibles y realistas, adaptadas al objetivo, al contexto y al historial: " +
     'una "diaria" (se hace hoy, XP 5-20), una "semanal" (7 días, XP 20-50) y un "reto" (30 días, más ambicioso, XP 50-100). ' +
     "Título de máximo 70 caracteres; el detalle dice en 1-2 frases cuándo se da por cumplida.\n" +
-    STYLE + '\nEsquema: {"misiones":[{"tipo":"diaria","titulo":"","detalle":"","xp":0}]}';
+    STYLE + '\nEsquema: {"misiones":[{"tipo":"diaria","titulo":"","detalle":"","xp":0,"categoria":""}]}';
   const out = await askAI(prompt);
   const added: unknown[] = [];
   for (const m of ((Array.isArray(out.misiones) ? out.misiones : []) as Record<string, unknown>[]).slice(0, 3)) {
     if (!m?.titulo || !["diaria", "semanal", "reto"].includes(String(m.tipo))) continue;
+    const rawCat = cut(m.categoria, 30).trim();
+    const finalCat = cat || (cats.includes(rawCat) ? rawCat : "");
     const { data, error } = await db.rpc("ia_add_mission", {
-      p_uid: uid, p_area: areaId, p_kind: m.tipo, p_title: cut(m.titulo, 120), p_detail: cut(m.detalle, 400), p_xp: Math.round(Number(m.xp) || 0),
+      p_uid: uid, p_area: areaId, p_kind: m.tipo, p_title: cut(m.titulo, 120), p_detail: cut(m.detalle, 400), p_xp: Math.round(Number(m.xp) || 0), p_category: finalCat,
     });
     if (error) { if (String(error.message).includes("demasiadas_misiones")) break; throw new HttpError(500, "bd_error"); }
     added.push(data);
@@ -355,7 +363,7 @@ Deno.serve(async (req) => {
     if (!ok) throw new HttpError(429, "limite_diario_ia");
 
     if (action === "registro") return json(await registro(admin, user.id, String(body.text ?? "")));
-    if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? "")));
+    if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? "")));
     if (action === "habitos") return json(await habitos(admin, user.id, String(body.area_id ?? "")));
     return json(await informe(admin, user.id));
   } catch (e) {

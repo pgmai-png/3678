@@ -275,7 +275,7 @@ function remoteApi() {
     createProfile: name => rpc('create_profile', { p_username: name }),
     updateProfile: (name, c, goal) => rpc('update_profile', { p_username: name, p_color: c, p_day_goal: goal }),
     async saveArea(a) {
-      const row = { name: a.name, icon: a.icon, color: a.color, goal: a.goal, context: a.context, position: a.position || 0 };
+      const row = { name: a.name, icon: a.icon, color: a.color, goal: a.goal, context: a.context, position: a.position || 0, categories: Array.isArray(a.categories) ? a.categories : [] };
       if (a.id) return one(await rest('/areas?id=eq.' + a.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
       return one(await rest('/areas', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
     },
@@ -289,7 +289,7 @@ function remoteApi() {
     toggleHabit: id => rpc('toggle_habit', { p_habit: id }),
     manualEntry: (area, text, minutes) => rpc('add_manual_entry', { p_area: area, p_text: text, p_minutes: minutes }),
     deleteEntry: id => rpc('delete_entry', { p_id: id }),
-    createMission: (area, kind, title) => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title }),
+    createMission: (area, kind, title, category = '') => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title, p_category: category || '' }),
     completeMission: id => rpc('complete_mission', { p_id: id }),
     discardMission: id => rpc('discard_mission', { p_id: id }),
     ia: (action, payload) => call('/functions/v1/ia', { method: 'POST', body: { action, ...payload } }),
@@ -337,10 +337,10 @@ function demoApi() {
     D.entries.push(e);
     return e;
   }
-  function addMission(area, kind, title, detail, xp, source) {
+  function addMission(area, kind, title, detail, xp, source, category = '') {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
-    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
+    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
     return m;
   }
@@ -429,7 +429,7 @@ function demoApi() {
       const e = D.entries.find(x => x.id === id && x.kind === 'registro' && x.day === today()); if (!e) fail('no_borrable');
       D.entries = D.entries.filter(x => x !== e); save();
     },
-    async createMission(area, kind, title) { await wait(); const m = addMission(area, kind, title, '', { diaria: 10, semanal: 30, reto: 60 }[kind], 'manual'); save(); return m; },
+    async createMission(area, kind, title, category = '') { await wait(); const m = addMission(area, kind, title, '', { diaria: 10, semanal: 30, reto: 60 }[kind], 'manual', category); save(); return m; },
     async completeMission(id) {
       await wait();
       const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'activa') fail('mision_invalida');
@@ -467,10 +467,12 @@ function demoApi() {
       }
       if (action === 'misiones') {
         const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
+        const cat = String(payload.category || '').trim().slice(0, 30);
+        const lbl = cat ? `${a.name} (${cat})` : a.name;
         const out = [
-          addMission(a.id, 'diaria', `${a.name}: 25 minutos sin el móvil delante`, 'Cuenta cuando termines el bloque completo.', 12, 'ia'),
-          addMission(a.id, 'semanal', `${a.name}: 4 sesiones esta semana`, 'Cuatro días distintos con al menos 30 minutos.', 35, 'ia'),
-          addMission(a.id, 'reto', `${a.name}: 20 de los próximos 30 días`, 'Lleva la cuenta en el diario; se cumple al llegar a 20.', 80, 'ia')
+          addMission(a.id, 'diaria', `${lbl}: 25 minutos sin el móvil delante`, 'Cuenta cuando termines el bloque completo.', 12, 'ia', cat),
+          addMission(a.id, 'semanal', `${lbl}: 4 sesiones esta semana`, 'Cuatro días distintos con al menos 30 minutos.', 35, 'ia', cat),
+          addMission(a.id, 'reto', `${lbl}: 20 de los próximos 30 días`, 'Lleva la cuenta en el diario; se cumple al llegar a 20.', 80, 'ia', cat)
         ];
         save(); return { missions: out };
       }
@@ -637,7 +639,7 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
   ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
@@ -997,7 +999,7 @@ function missionRow(m) {
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
       m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
-      h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
+      h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
     h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
       h('span', { class: 'row-xp' }, '+' + m.xp),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
@@ -1005,18 +1007,33 @@ function missionRow(m) {
 
 function viewMisiones() {
   const t = dk();
-  const active = S.missions.filter(m => m.status === 'activa' && m.expires_on >= t && areaById(m.area_id) && (ui.misArea === 'all' || m.area_id === ui.misArea));
-  const done = S.missions.filter(m => m.status === 'hecha').slice(0, 12);
   const genArea = ui.misArea !== 'all' ? areaById(ui.misArea) : S.areas[0];
+  const areaCats = ui.misArea !== 'all' && genArea && Array.isArray(genArea.categories) ? genArea.categories : [];
+  if (ui.misCat !== 'all' && ui.misCat !== '__none__' && !areaCats.includes(ui.misCat)) ui.misCat = 'all';
+  const active = S.missions.filter(m => {
+    if (m.status !== 'activa' || m.expires_on < t || !areaById(m.area_id)) return false;
+    if (ui.misArea !== 'all' && m.area_id !== ui.misArea) return false;
+    if (ui.misCat === '__none__') return !m.category;
+    if (ui.misCat !== 'all') return m.category === ui.misCat;
+    return true;
+  });
+  const done = S.missions.filter(m => m.status === 'hecha').slice(0, 12);
+  const selectedCat = ui.misCat !== 'all' && ui.misCat !== '__none__' ? ui.misCat : '';
   const out = [h('div', null, h('h1', { class: 'page-title' }, 'Misiones'), h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.'))];
   out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por ámbito' },
-    h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; render(); } }, 'Todas'),
-    S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
+    h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
+    S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
+  if (areaCats.length) {
+    out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por categoría' },
+      h('button', { type: 'button', 'aria-pressed': ui.misCat === 'all' ? 'true' : 'false', onclick: () => { ui.misCat = 'all'; render(); } }, 'Todas las categorías'),
+      h('button', { type: 'button', 'aria-pressed': ui.misCat === '__none__' ? 'true' : 'false', onclick: () => { ui.misCat = '__none__'; render(); } }, 'General'),
+      areaCats.map(c => h('button', { type: 'button', 'aria-pressed': ui.misCat === c ? 'true' : 'false', onclick: () => { ui.misCat = c; render(); } }, c))));
+  }
   if (genArea) out.push(h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, aico(genArea), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, genArea.name), h('div', { class: 'small faint' }, 'Una diaria, una semanal y un reto adaptados a tu objetivo.'))),
+    h('div', { class: 'card-head' }, aico(genArea), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, genArea.name + (selectedCat ? ' · ' + selectedCat : '')), h('div', { class: 'small faint' }, selectedCat ? 'Una diaria, una semanal y un reto para «' + selectedCat + '».' : 'Una diaria, una semanal y un reto adaptados a tu objetivo.'))),
     h('div', { class: 'actions' },
-      btn('Generar con IA', () => act('gen', async () => { await api.ia('misiones', { area_id: genArea.id }); toast('3 misiones nuevas en ' + genArea.name); }).catch(() => {}), { busy: ui.busy.gen, ico: 'chispa' }),
-      btn('A mano', () => openSheet({ type: 'mission', area: genArea.id }), { cls: 'ghost' }))));
+      btn('Generar con IA', () => act('gen', async () => { await api.ia('misiones', { area_id: genArea.id, category: selectedCat }); toast('3 misiones nuevas en ' + genArea.name + (selectedCat ? ' · ' + selectedCat : '')); }).catch(() => {}), { busy: ui.busy.gen, ico: 'chispa' }),
+      btn('A mano', () => openSheet({ type: 'mission', area: genArea.id, category: selectedCat }), { cls: 'ghost' }))));
   const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Retos']];
   let any = false;
   for (const [kind, title] of groups) {
@@ -1027,7 +1044,7 @@ function viewMisiones() {
   }
   if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero un ámbito.'));
   if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
-    h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
+    h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.category ? h('span', { class: 'cat-pill' }, m.category) : null, m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
   return out;
 }
 
@@ -1258,6 +1275,8 @@ function viewAmbitos() {
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: () => openSheet({ type: 'area', area: a }) }, icon('editar'))),
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
+      Array.isArray(a.categories) && a.categories.length ? h('div', { class: 'cat-chips' },
+        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => { ui.misArea = a.id; ui.misCat = c; goTab('misiones'); } }, c))) : null,
       h('div', { class: 'habit-list' },
         habits.map(hb => {
           const w7 = addDays(dk(), -6);
@@ -1610,13 +1629,22 @@ async function sheetRun(key, fn, opts) { try { await act(key, fn, opts); closeSh
 
 function sheetArea(sh) {
   const a = sh.area || {};
-  const st = sh.st || (sh.st = { name: a.name || '', icon: a.icon || 'diana', color: a.color != null ? a.color : S.areas.length % 8, goal: a.goal || '', context: a.context || '', del: false });
+  const st = sh.st || (sh.st = { name: a.name || '', icon: a.icon || 'diana', color: a.color != null ? a.color : S.areas.length % 8, goal: a.goal || '', context: a.context || '', categories: Array.isArray(a.categories) ? [...a.categories] : [], catInput: '', del: false });
   const nm = h('input', { type: 'text', id: 'ar-name', maxlength: 30, value: st.name, placeholder: 'Ej.: Estudios', oninput: e => { st.name = e.target.value; } });
   const goal = h('textarea', { id: 'ar-goal', rows: 2, maxlength: 300, placeholder: 'Ej.: aprobar las finales de junio con media de 7', oninput: e => { st.goal = e.target.value; } }); goal.value = st.goal;
   const ctx = h('textarea', { id: 'ar-ctx', rows: 2, maxlength: 400, placeholder: 'Opcional: tu situación, horarios, limitaciones…', oninput: e => { st.context = e.target.value; } }); ctx.value = st.context;
+  const addCat = () => {
+    const v = st.catInput.trim().slice(0, 30);
+    if (!v) return;
+    if (st.categories.length >= 8) return toast('Máximo 8 categorías por ámbito');
+    if (st.categories.some(c => c.toLowerCase() === v.toLowerCase())) { st.catInput = ''; renderSheet(); return; }
+    st.categories.push(v); st.catInput = ''; renderSheet();
+  };
+  const catInp = h('input', { type: 'text', id: 'ar-cat', maxlength: 30, value: st.catInput, placeholder: 'Ej.: Mates, Física, Inglés…', oninput: e => { st.catInput = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); addCat(); } } });
   const save = () => {
     if (!st.name.trim()) return toast('Ponle un nombre');
-    sheetRun('area', () => api.saveArea({ id: a.id, name: st.name.trim(), icon: st.icon, color: st.color, goal: st.goal.trim(), context: st.context.trim(), position: a.id ? a.position : S.areas.length }));
+    if (st.catInput.trim() && st.categories.length < 8 && !st.categories.some(c => c.toLowerCase() === st.catInput.trim().toLowerCase())) st.categories.push(st.catInput.trim().slice(0, 30));
+    sheetRun('area', () => api.saveArea({ id: a.id, name: st.name.trim(), icon: st.icon, color: st.color, goal: st.goal.trim(), context: st.context.trim(), categories: st.categories, position: a.id ? a.position : S.areas.length }));
   };
   return [head(a.id ? 'Editar ámbito' : 'Nuevo ámbito'),
     h('div', { class: 'fields' },
@@ -1624,7 +1652,13 @@ function sheetArea(sh) {
       h('div', null, h('span', { class: 'label' }, 'Icono'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Icono' }, AREA_ICONS.map(ic => h('button', { type: 'button', 'aria-label': ic, 'aria-pressed': st.icon === ic ? 'true' : 'false', onclick: () => { st.icon = ic; renderSheet(); } }, icon(ic))))),
       h('div', null, h('span', { class: 'label' }, 'Color'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Color' }, PALETTE.map((c, i) => h('button', { type: 'button', class: 'sw', vars: { '--c': c }, 'aria-label': 'Color ' + (i + 1), 'aria-pressed': st.color === i ? 'true' : 'false', onclick: () => { st.color = i; renderSheet(); } })))),
       field('Objetivo a largo plazo', goal, 'ar-goal'),
-      field('Contexto para la IA', ctx, 'ar-ctx')),
+      field('Contexto para la IA', ctx, 'ar-ctx'),
+      h('div', { class: 'field' },
+        h('label', { for: 'ar-cat' }, 'Categorías (opcional)'),
+        h('div', { class: 'cat-add' }, catInp, btn('Añadir', addCat, { cls: 'sm ghost', disabled: st.categories.length >= 8 })),
+        st.categories.length ? h('div', { class: 'cat-chips', style: 'margin-top:8px' }, st.categories.map((c, idx) =>
+          h('span', { class: 'cat-chip edit' }, c, h('button', { type: 'button', 'aria-label': 'Quitar ' + c, onclick: () => { st.categories.splice(idx, 1); renderSheet(); } }, '×'))))
+          : h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Divide el ámbito si quieres crear y filtrar misiones por subtema.'))),
     st.del ? h('div', { class: 'fields' }, h('div', { class: 'notice bad' }, 'Se borran el ámbito, sus hábitos, sus misiones y toda su XP. Tu índice y tu posición en la liga pueden bajar. No se puede deshacer.'),
       h('div', { class: 'actions' }, btn('Sí, borrar', () => sheetRun('adel', () => api.deleteArea(a.id)), { cls: 'danger', busy: ui.busy.adel }), btn('Cancelar', () => { st.del = false; renderSheet(); }, { cls: 'ghost' })))
       : h('div', { class: 'actions' }, btn(a.id ? 'Guardar' : 'Crear ámbito', save, { busy: ui.busy.area }), a.id ? btn('Borrar', () => { st.del = true; renderSheet(); }, { cls: 'line' }) : null)];
@@ -1663,14 +1697,21 @@ function sheetManual(sh) {
 }
 
 function sheetMission(sh) {
-  const st = sh.st || (sh.st = { title: '', kind: 'semanal', area: sh.area || (S.areas[0] && S.areas[0].id) });
+  const st = sh.st || (sh.st = { title: '', kind: 'semanal', area: sh.area || (S.areas[0] && S.areas[0].id), category: sh.category || '' });
+  const curArea = areaById(st.area);
+  const cats = curArea && Array.isArray(curArea.categories) ? curArea.categories : [];
+  if (st.category && !cats.includes(st.category)) st.category = '';
   const tt = h('input', { type: 'text', id: 'ms-title', maxlength: 120, placeholder: 'Ej.: Terminar el tema 6', oninput: e => { st.title = e.target.value; } }); tt.value = st.title;
-  const sel = h('select', { id: 'ms-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
+  const sel = h('select', { id: 'ms-area', onchange: e => { st.area = e.target.value; st.category = ''; renderSheet(); } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
+  const catSel = cats.length ? h('select', { id: 'ms-cat', onchange: e => { st.category = e.target.value; } },
+    h('option', { value: '', selected: !st.category ? 'selected' : null }, 'General (sin categoría)'),
+    cats.map(c => h('option', { value: c, selected: st.category === c ? 'selected' : null }, c))) : null;
   const xp = { diaria: 10, semanal: 30, reto: 60 };
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Ámbito', sel, 'ms-area'),
+      catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
       h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP'))))),
-    btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim())); }, { cls: 'block', busy: ui.busy.ms })];
+    btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim(), st.category)); }, { cls: 'block', busy: ui.busy.ms })];
 }
 
 
