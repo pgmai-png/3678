@@ -44,7 +44,10 @@ const P = {
   compartir: 'M4 12v7h16v-7M12 3v12M7 8l5-5 5 5',
   copiar: 'M9 9h11v11H9zM5 15H4V4h11v1',
   editar: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
-  sube: 'M4 17l6-6 4 4 7-8M15 7h6v6'
+  sube: 'M4 17l6-6 4 4 7-8M15 7h6v6',
+  deshacer: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5',
+  reloj: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'
 };
 const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Reto' };
 const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
@@ -61,6 +64,7 @@ const TEMPLATES = [
 const ERR = {
   tope_diario: 'Has llegado al tope de 250 XP de hoy. Mañana más.',
   ambito_invalido: 'Ese ámbito ya no existe. Recarga la app.',
+  habito_no_hoy: 'Ese hábito no toca hoy.',
   demasiados_ambitos: 'Puedes tener como mucho 12 ámbitos.',
   demasiados_habitos: 'Máximo 8 hábitos activos. Archiva alguno antes de crear otro.',
   demasiadas_misiones: 'Tienes 15 misiones activas. Completa o descarta alguna antes.',
@@ -130,6 +134,28 @@ const dk = (d = new Date()) => keyFmt.format(d);
 const addDays = (k, n) => { const d = new Date(k + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const diffDays = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
 const monthOf = k => k.slice(0, 7);
+const isoDow = k => new Date(k + 'T12:00:00Z').getUTCDay() || 7; // 1 = lunes … 7 = domingo
+const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+const DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const onDay = (mask, k) => ((mask == null ? 127 : mask) & (1 << (isoDow(k) - 1))) !== 0;
+const daysLabel = mask => {
+  if (mask == null || mask === 127) return 'Cada día';
+  if (mask === 31) return 'Entre semana';
+  if (mask === 96) return 'Fines de semana';
+  const on = DOW.map((_, i) => i).filter(i => mask & (1 << i));
+  if (on.length === 1) { const w = DOW_LONG[on[0]]; return 'Los ' + (w.endsWith('s') ? w : w + 's'); }
+  return on.map(i => DOW[i]).join(' ');
+};
+// Mínimo diario vigente cada día: el historial de cambios manda, no el valor actual
+function goalFn(changes, fallback) {
+  const list = (changes || []).map(c => ({ d: String(c.d || c.from_day), g: Number(c.g || c.goal) })).sort((a, b) => a.d.localeCompare(b.d));
+  return k => { let g = list.length ? list[0].g : fallback; for (const c of list) { if (c.d <= k) g = c.g; else break; } return g; };
+}
+function minutesToMidnight() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return 1440 - (Number(p.hour) * 60 + Number(p.minute));
+}
+const hm = min => min >= 60 ? Math.floor(min / 60) + ' h ' + (min % 60) + ' min' : min + ' min';
 const prevMonth = m => { let [y, mo] = m.split('-').map(Number); mo -= 1; if (!mo) { mo = 12; y -= 1; } return y + '-' + String(mo).padStart(2, '0'); };
 const daysLeftInMonth = () => { const t = dk(); const [y, m] = t.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return last - Number(t.slice(8)); };
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -227,7 +253,7 @@ function remoteApi() {
     async loadMe() {
       await this.ensureUser();
       const u = me();
-      const [prof, areas, habits, missions, entries, days, axp, an, leagues] = await Promise.all([
+      const [prof, areas, habits, missions, entries, days, axp, an, leagues, goals] = await Promise.all([
         rest('/profiles?select=*&id=eq.' + u),
         rest('/areas?select=*&order=position,created_at'),
         rest('/habits?select=*&archived=is.false&order=created_at'),
@@ -236,9 +262,10 @@ function remoteApi() {
         rpc('my_days'),
         rpc('my_area_xp'),
         rest('/analyses?select=*&order=created_at.desc&limit=1'),
-        rest('/leagues?select=*&order=created_at')
+        rest('/leagues?select=*&order=created_at'),
+        rest('/goal_changes?select=from_day,goal&order=from_day')
       ]);
-      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues };
+      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals };
     },
     createProfile: name => rpc('create_profile', { p_username: name }),
     updateProfile: (name, c, goal) => rpc('update_profile', { p_username: name, p_color: c, p_day_goal: goal }),
@@ -249,7 +276,7 @@ function remoteApi() {
     },
     deleteArea: id => rest('/areas?id=eq.' + id, { method: 'DELETE' }),
     async saveHabit(x) {
-      const row = { area_id: x.area_id, title: x.title, xp: x.xp };
+      const row = { area_id: x.area_id, title: x.title, xp: x.xp, days: x.days || 127 };
       if (x.id) return one(await rest('/habits?id=eq.' + x.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
       return one(await rest('/habits', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
     },
@@ -340,11 +367,21 @@ function demoApi() {
         profile: D.profile, areas: [...D.areas].sort((a, b) => a.position - b.position), habits: D.habits.filter(x => !x.archived),
         missions: [...D.missions].sort((a, b) => b.created_at.localeCompare(a.created_at)), entries: sorted.slice(0, 200),
         days: Object.entries(days).sort().map(([day, xp]) => ({ day, xp })), areaXp: Object.values(axp),
-        analysis: D.analyses[D.analyses.length - 1] || null, leagues: D.leagues
+        analysis: D.analyses[D.analyses.length - 1] || null, leagues: D.leagues, goals: (D.goals || []).map(x => ({ from_day: x.d, goal: x.g }))
       };
     },
-    async createProfile(name) { await wait(); D.profile = { id: ME, username: name.trim(), color: 0, day_goal: 40, created_at: new Date().toISOString() }; save(); return D.profile; },
-    async updateProfile(name, c, goal) { await wait(); Object.assign(D.profile, { username: name.trim(), color: c, day_goal: goal }); save(); return D.profile; },
+    async createProfile(name) { await wait(); D.profile = { id: ME, username: name.trim(), color: 0, day_goal: 40, created_at: new Date().toISOString() }; D.goals = [{ d: dk(), g: 40 }]; save(); return D.profile; },
+    async updateProfile(name, c, goal) {
+      await wait();
+      const old = D.profile.day_goal;
+      Object.assign(D.profile, { username: name.trim(), color: c, day_goal: goal });
+      if (goal !== old) {
+        // Igual que el servidor: antes del primer XP cambia desde el primer día; después, desde mañana
+        if (!D.entries.length) D.goals = [{ d: dk(new Date(D.profile.created_at)), g: goal }];
+        else { const d = addDays(today(), 1); D.goals = (D.goals || []).filter(x => x.d !== d).concat({ d, g: goal }); }
+      }
+      save(); return D.profile;
+    },
     async saveArea(a) {
       await wait();
       if (a.id) { const x = D.areas.find(y => y.id === a.id); Object.assign(x, a); save(); return x; }
@@ -369,6 +406,7 @@ function demoApi() {
       const hb = D.habits.find(y => y.id === id && !y.archived); if (!hb) fail('habito_invalido');
       const e = D.entries.find(x => x.habit_id === id && x.day === today());
       if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp }; }
+      if (!onDay(hb.days, today())) fail('habito_no_hoy');
       const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
       return { done: true, xp: n.xp };
     },
@@ -409,6 +447,15 @@ function demoApi() {
         }
         save(); return { items, nota: '' };
       }
+      if (action === 'habitos') {
+        const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
+        const n = a.name.toLowerCase();
+        return { habits: [
+          { title: `Dejar preparado lo de ${n} la noche antes`, xp: 5, days: 31, why: 'Modo demo: empezar cuesta menos si ya está decidido qué toca.' },
+          { title: `Bloque de 30 minutos de ${n}`, xp: 15, days: 127, why: 'Modo demo: media hora diaria suma más que un atracón el domingo.' },
+          { title: `Revisar la semana de ${n}`, xp: 10, days: 64, why: 'Modo demo: el domingo ajustas lo que no ha funcionado.' }
+        ] };
+      }
       if (action === 'misiones') {
         const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
         const out = [
@@ -447,9 +494,9 @@ function demoApi() {
       await wait(200);
       const mem = D.members.filter(m => m.league_id === id);
       const board = mem.map(m => {
-        if (m.user_id === ME) return { user_id: ME, username: D.profile.username, color: D.profile.color, day_goal: D.profile.day_goal, joined_at: m.joined_at, started: dk(new Date(D.profile.created_at)) };
+        if (m.user_id === ME) return { user_id: ME, username: D.profile.username, color: D.profile.color, day_goal: D.profile.day_goal, joined_at: m.joined_at, started: dk(new Date(D.profile.created_at)), goals: (D.goals || []).map(x => ({ d: x.d, g: x.g })) };
         const o = D.others.find(x => x.id === m.user_id);
-        return { user_id: o.id, username: o.username, color: o.color, day_goal: o.day_goal, joined_at: m.joined_at, started: o.started };
+        return { user_id: o.id, username: o.username, color: o.color, day_goal: o.day_goal, joined_at: m.joined_at, started: o.started, goals: [] };
       });
       const days = [];
       for (const m of board) {
@@ -494,9 +541,10 @@ function demoApi() {
       const t = today();
       const started = addDays(t, -26);
       D.profile = { id: ME, username: name || 'Tú', color: 0, day_goal: 40, created_at: new Date(started + 'T08:00:00Z').toISOString() };
+      D.goals = [{ d: started, g: 40 }];
       const pick = [TEMPLATES[0], TEMPLATES[1], TEMPLATES[2], TEMPLATES[6]];
       D.areas = pick.map((tp, i) => ({ id: uid(), user_id: ME, name: tp.name, icon: tp.icon, color: tp.color, goal: ['Aprobar las finales de junio con media de 7', 'Correr una 10K en menos de 55 minutos', 'Ahorrar 3.000 € antes del verano', 'Lanzar la primera versión de mi app'][i], context: '', position: i, created_at: new Date().toISOString() }));
-      D.habits = pick.map((tp, i) => ({ id: uid(), user_id: ME, area_id: D.areas[i].id, title: tp.habits[0][0], xp: tp.habits[0][1], archived: false, created_at: new Date().toISOString() }));
+      D.habits = pick.map((tp, i) => ({ id: uid(), user_id: ME, area_id: D.areas[i].id, title: tp.habits[0][0], xp: tp.habits[0][1], days: i === 1 ? 21 : 127, archived: false, created_at: new Date().toISOString() }));
       const texts = ['Repasé el tema 4 de Contabilidad y resolví 10 ejercicios', 'Rodaje suave de 6 km', 'Revisé las suscripciones y cancelé dos', 'Monté la pantalla de registro de la app', 'Simulacro de examen de 2 horas', 'Series en la pista: 6x400', 'Pasé 150 € a la cuenta de ahorro', 'Arreglé el login y subí la versión de prueba'];
       let r = 7;
       const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
@@ -543,6 +591,7 @@ const api = DEMO ? demoApi() : remoteApi();
 // Índice compuesto: cada día cumplido ×1,01; cada día fallado ×0,99, salvo que haya comodín.
 // Comodines: empiezas con 1 y ganas 1 por cada 7 días seguidos (máximo 2). Se gastan solos.
 function computeSeries(dayMap, start, goal, today = dk()) {
+  const gf = typeof goal === 'function' ? goal : () => goal;
   let idx = 1, streak = 0, best = 0, freezes = 1, met = 0, miss = 0, frozen = 0;
   const list = [];
   if (!start || start > today) start = today;
@@ -550,16 +599,17 @@ function computeSeries(dayMap, start, goal, today = dk()) {
   for (let k = start; k <= today; k = addDays(k, 1)) {
     const xp = dayMap[k] || 0;
     let st;
-    if (xp >= goal) { st = 'met'; idx *= 1.01; met++; streak++; if (streak % 7 === 0 && freezes < 2) freezes++; }
+    const g = gf(k);
+    if (xp >= g) { st = 'met'; idx *= 1.01; met++; streak++; if (streak % 7 === 0 && freezes < 2) freezes++; }
     else if (k === today) st = 'pending';
     else if (freezes > 0) { st = 'frozen'; freezes--; frozen++; }
     else { st = 'miss'; idx *= 0.99; miss++; streak = 0; }
     best = Math.max(best, streak);
-    list.push({ k, xp, st, idx });
+    list.push({ k, xp, st, idx, goal: g });
   }
   const n = met + miss + frozen;
   const todayXp = dayMap[today] || 0;
-  return { list, idx, streak, best, freezes, met, miss, frozen, n, dayN: list.length, todayXp, todayMet: todayXp >= goal };
+  return { list, idx, streak, best, freezes, met, miss, frozen, n, dayN: list.length, todayXp, todayMet: todayXp >= gf(today), todayGoal: gf(today) };
 }
 const lvl = (xp, k) => Math.floor((1 + Math.sqrt(1 + 4 * Math.max(0, xp) / k)) / 2);
 function levelInfo(xp, k) {
@@ -569,11 +619,11 @@ function levelInfo(xp, k) {
 const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
-const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], league: null, leagueId: store.get('p3678_league', null) };
+const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
 const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', diarioArea: 'all', diarioLimit: 30, sheet: null, authMode: 'in', authMsg: '', authErr: '', obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
-const mySeries = () => computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : dk(), S.me ? S.me.day_goal : 40);
+const mySeries = () => computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : dk(), goalFn(S.goals, S.me ? S.me.day_goal : 40));
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
 const habitDone = id => S.entries.some(e => e.habit_id === id && e.day === dk());
@@ -583,7 +633,7 @@ async function loadAll() {
   S.me = d.profile; S.areas = d.areas || []; S.habits = d.habits || []; S.missions = d.missions || []; S.entries = d.entries || [];
   S.days = Object.fromEntries((d.days || []).map(x => [x.day, x.xp]));
   S.areaXp = Object.fromEntries((d.areaXp || []).map(x => [x.area_id, x]));
-  S.analysis = d.analysis; S.leagues = d.leagues || [];
+  S.analysis = d.analysis; S.leagues = d.leagues || []; S.goals = d.goals || [];
   if (!S.leagues.some(l => l.id === S.leagueId)) S.leagueId = S.leagues[0] ? S.leagues[0].id : null;
   store.set('p3678_league', S.leagueId);
   S.loaded = true; ui.lastLoad = Date.now();
@@ -592,11 +642,29 @@ async function loadLeague() {
   if (!S.leagueId) { S.league = null; return; }
   const id = S.leagueId;
   const L = await api.loadLeague(id);
-  if (id === S.leagueId) S.league = { id, ...L };
+  if (id === S.leagueId) { S.league = { id, ...L }; noticeOvertake(id); }
+}
+// Compara tu puesto con el de la última vez que miraste esta liga y avisa si alguien te ha pasado
+function noticeOvertake(id) {
+  const rows = standings();
+  const i = rows.findIndex(r => r.isMe);
+  if (i < 0 || rows.length < 2) return;
+  const key = 'p3678_pos_' + id, m = monthOf(dk());
+  const prev = store.get(key, null);
+  store.set(key, { m, pos: i, ids: rows.map(r => r.user_id) });
+  if (!prev || prev.m !== m || prev.pos === i) return;
+  if (i > prev.pos) {
+    const by = rows.slice(0, i).find(r => !prev.ids.slice(0, prev.pos).includes(r.user_id));
+    toast((by ? by.username : 'Alguien') + ' te ha adelantado. Vas ' + (i + 1) + 'º.', 'bad');
+    if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+  } else {
+    const passed = rows.slice(i + 1).find(r => prev.ids.slice(0, prev.pos).includes(r.user_id));
+    toast('Has adelantado' + (passed ? ' a ' + passed.username : '') + '. Vas ' + (i + 1) + 'º.', 'good');
+  }
 }
 
 // Envuelve una acción: estado de carga, errores visibles, recarga y celebraciones
-async function act(key, fn, { reload = true, league = false, before: given } = {}) {
+async function act(key, fn, { reload = true, league = false, before: given, ok, undo } = {}) {
   if (ui.busy[key]) return;
   ui.busy[key] = true; ui.saving++; paintSync(); render();
   const before = given || { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
@@ -606,8 +674,10 @@ async function act(key, fn, { reload = true, league = false, before: given } = {
     if (league || ui.tab === 'liga') await loadLeague().catch(() => {});
     const ser = mySeries();
     const lv = levelInfo(totalXp(), 60).level;
+    const u = undo ? undo(r) : null;
     if (lv > before.level) openSheet({ type: 'levelup', level: lv });
-    else if (ser.todayMet && !before.met) toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good');
+    else if (ser.todayMet && !before.met) toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u);
+    else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); }
     return r;
   } catch (e) {
     toast(e instanceof AppError ? e.message : 'Algo ha fallado. Inténtalo de nuevo.');
@@ -621,10 +691,26 @@ const quiet = p => p.catch(() => {});
 
 // ─── Avisos ──────────────────────────────────────────────────────────────────
 let toastT;
-function toast(msg, kind) {
+function toast(msg, kind, action) {
   const el = document.getElementById('toast');
-  el.textContent = msg; el.className = 'toast show' + (kind ? ' ' + kind : '');
-  clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, 3200);
+  el.replaceChildren(h('span', null, msg), action ? h('button', { type: 'button', onclick: () => { el.className = 'toast'; action.run(); } }, icon('deshacer'), action.label) : null);
+  el.className = 'toast show' + (kind ? ' ' + kind : '') + (action ? ' has-action' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, action ? 5500 : 3200);
+}
+// Cuenta animada hasta el valor nuevo, desde el último mostrado
+const counters = new Map();
+function countUp(el, key, to, fmt) {
+  const from = counters.has(key) ? counters.get(key) : 1;
+  counters.set(key, to);
+  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(to); return; }
+  const t0 = performance.now(), dur = 900;
+  const step = now => {
+    const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(from + (to - from) * e);
+    if (p < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  el.textContent = fmt(from);
+  requestAnimationFrame(step);
 }
 function popXp(ev, xp) {
   if (!ev || !ev.clientX || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -696,18 +782,26 @@ const TABS = [['hoy', 'Hoy', 'hoy'], ['misiones', 'Misiones', 'bandera'], ['liga
 
 function viewHoy() {
   const ser = mySeries();
-  const goal = S.me.day_goal;
+  const goal = ser.todayGoal;
   const idealNow = Math.pow(1.01, ser.n);
   const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
   const rem = Math.max(0, 365 - ser.dayN);
   const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
   const out = [];
 
+  const numEl = h('span');
+  countUp(numEl, 'idx', ser.idx, pct);
+  const yest = ser.list.length > 1 ? ser.list[ser.list.length - 2] : null;
   out.push(h('section', { class: 'hero', 'aria-label': 'Tu índice' },
     h('div', { class: 'hero-top' },
       h('span', { class: 'mono-label' }, 'Índice · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : '')),
-      h('span', { class: 'mono-label' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%')),
-    h('div', { class: 'hero-num num' }, pct(ser.idx), h('small', null, '%')),
+      h('button', { type: 'button', class: 'hero-info', onclick: () => openSheet({ type: 'how' }), 'aria-label': 'Cómo funciona el índice' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%', icon('info'))),
+    h('div', { class: 'hero-num num' }, numEl, h('small', null, '%')),
+    h('div', { class: 'hero-chips' },
+      ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
+        : h('span', { class: 'hc' }, icon('reloj'), 'Hoy en juego · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
+      yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
+      yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null),
     h('p', { class: 'hero-sub' }, ser.n === 0
       ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
       : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
@@ -737,17 +831,22 @@ function viewHoy() {
     h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy'))));
 
   // Hábitos
-  const habits = S.habits.filter(x => areaById(x.area_id));
+  const tday = dk();
+  const allHabits = S.habits.filter(x => areaById(x.area_id));
+  const habits = allHabits.filter(x => onDay(x.days, tday) || habitDone(x.id));
+  const notToday = allHabits.filter(x => !habits.includes(x));
+  const doneCount = habits.filter(x => habitDone(x.id)).length;
   out.push(h('section', { class: 'sec' },
-    secHead('Hábitos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
+    secHead(habits.length ? 'Hábitos de hoy · ' + doneCount + '/' + habits.length : 'Hábitos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
     habits.length ? h('div', { class: 'list' }, habits.map(hb => {
       const a = areaById(hb.area_id), done = habitDone(hb.id);
       return h('div', { class: 'row' + (done ? ' done' : '') },
         h('button', { class: 'check' + (done ? ' on' : ''), type: 'button', vars: { '--c': color(a.color) }, 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) },
           s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
-        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title), h('div', { class: 'row-meta' }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name)),
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title), h('div', { class: 'row-meta' }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), h('span', null, a.name), hb.days && hb.days !== 127 ? h('span', null, daysLabel(hb.days)) : null)),
         h('span', { class: 'row-xp' }, '+' + hb.xp));
-    })) : emptyBox('Sin hábitos todavía', 'Los hábitos se marcan con un toque y suman su XP cada día.', btn('Añadir hábito', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' }))));
+    })) : emptyBox(allHabits.length ? 'Hoy no toca ningún hábito' : 'Sin hábitos todavía', allHabits.length ? 'Descansa o registra otra cosa que hayas hecho.' : 'Los hábitos se marcan con un toque y suman su XP cada día.', allHabits.length ? null : btn('Añadir hábito', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' })),
+    notToday.length ? h('p', { class: 'small faint', style: 'padding:0 2px' }, 'Hoy no tocan: ' + notToday.map(x => x.title).join(' · ')) : null));
 
   // Registro libre
   const ta = h('textarea', { id: 'log-text', rows: 3, maxlength: 600, placeholder: 'Ej.: estudié 2 h de Contabilidad y salí a correr 40 minutos' });
@@ -798,10 +897,10 @@ function standings() {
   for (const d of L.days) (by[d.user_id] || (by[d.user_id] = {}))[d.day] = d.xp;
   return L.board.map(p => {
     const days = by[p.user_id] || {};
-    const ser = computeSeries(days, p.started, p.day_goal, t);
+    const ser = computeSeries(days, p.started, goalFn(p.goals, p.day_goal), t);
     let mxp = 0, pxp = 0;
     for (const [k, v] of Object.entries(days)) { if (monthOf(k) === m) mxp += v; else if (monthOf(k) === pm) pxp += v; }
-    return { ...p, mxp, pxp, idx: ser.idx, streak: ser.streak, todayMet: ser.todayMet, isMe: p.user_id === api.userId() };
+    return { ...p, days, ser, mxp, pxp, idx: ser.idx, streak: ser.streak, todayMet: ser.todayMet, isMe: p.user_id === api.userId() };
   }).sort((a, b) => b.mxp - a.mxp || String(a.joined_at).localeCompare(String(b.joined_at)));
 }
 function gapLine(rows) {
@@ -830,7 +929,7 @@ function missionRow(m) {
   const left = diffDays(dk(), m.expires_on);
   const exp = left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días';
   return h('div', { class: 'row' },
-    h('button', { class: 'check', type: 'button', vars: { '--c': color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); toast('+' + r.xp + ' XP · misión cumplida'); }).catch(() => {}) },
+    h('button', { class: 'check', type: 'button', vars: { '--c': color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); if (navigator.vibrate) navigator.vibrate(10); return r; }, { ok: r => '+' + r.xp + ' XP · misión cumplida' }).catch(() => {}) },
       s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
@@ -893,7 +992,7 @@ function viewLiga() {
   out.push(h('section', { class: 'board', 'aria-label': 'Clasificación del mes' },
     h('div', { class: 'board-head' }, h('span', { class: 'board-pos' }, g.pos, h('sup', null, 'º')),
       h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
-    h('div', { class: 'lanes' }, rows.map((r, i) => h('div', { class: 'lane' + (r.isMe ? ' me' : ''), vars: { '--pc': color(r.color) } },
+    h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
       h('span', { class: 'p' }, i + 1),
       h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username)),
       h('span', { class: 'x' }, r.mxp),
@@ -1033,8 +1132,10 @@ function viewAmbitos() {
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
       h('div', { class: 'habit-list' },
-        habits.map(hb => h('div', { class: 'habit-line' }, h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp)), h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'))),
-        h('button', { type: 'button', class: 'link', style: 'align-self:flex-start', onclick: () => openSheet({ type: 'habit', area: a.id }) }, '+ Hábito diario'))));
+        habits.map(hb => h('div', { class: 'habit-line' }, h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days))), h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'))),
+        h('div', { class: 'actions', style: 'margin-top:4px' },
+          btn('Hábito', () => openSheet({ type: 'habit', area: a.id }), { cls: 'sm line', ico: 'mas' }),
+          btn('Sugerir con IA', () => act('sug' + a.id, () => api.ia('habitos', { area_id: a.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: a.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + a.id] })))));
   }
   // Diario
   const list = S.entries.filter(e => ui.diarioArea === 'all' || e.area_id === ui.diarioArea);
@@ -1093,6 +1194,7 @@ function viewTu() {
     h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
     h('div', { class: 'stat' }, h('b', null, ser.best), h('span', { class: 'mono-label' }, 'Mejor racha')),
     h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
+  out.push(yearCard(ser));
 
   // Informe
   const an = S.analysis;
@@ -1130,7 +1232,7 @@ function viewTu() {
     h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
       field('Nombre en la liga', nm, 'set-name'),
       h('div', null, h('span', { class: 'label' }, 'Color'), sw),
-      h('div', null, h('label', { for: 'set-goal' }, 'Mínimo diario para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Cuenta para todo tu historial. Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
+      h('div', null, h('label', { for: 'set-goal' }, 'Mínimo diario para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
       btn('Guardar', null, { type: 'submit', busy: ui.busy.set }))));
 
   // Instalar
@@ -1226,7 +1328,7 @@ function renderSheet() {
   const root = document.getElementById('sheet');
   const sh = ui.sheet;
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest };
   const content = builders[sh.type](sh);
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
   root.replaceChildren(h('div', { class: 'scrim', onclick: e => { if (e.target === e.currentTarget && sh.type !== 'password') closeSheet(); } }, panel));
@@ -1234,7 +1336,7 @@ function renderSheet() {
   if (f) setTimeout(() => f.focus(), 30);
 }
 const head = title => h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title', id: 'sheet-title' }, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: closeSheet }, icon('cerrar')));
-async function sheetRun(key, fn) { try { await act(key, fn); closeSheet(); } catch { renderSheet(); } }
+async function sheetRun(key, fn, opts) { try { await act(key, fn, opts); closeSheet(); } catch { renderSheet(); } }
 
 function sheetArea(sh) {
   const a = sh.area || {};
@@ -1261,16 +1363,18 @@ function sheetArea(sh) {
 function sheetHabit(sh) {
   const x = sh.habit || {};
   if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero un ámbito', null, btn('Crear ámbito', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
-  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id });
+  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id, days: x.days || 127 });
+  const dayPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Días de la semana' }, DOW.map((d, i) => h('button', { type: 'button', 'aria-label': DOW_LONG[i], 'aria-pressed': st.days & (1 << i) ? 'true' : 'false', onclick: () => { const nx = st.days ^ (1 << i); if (nx) { st.days = nx; renderSheet(); } } }, d)));
   const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
   const sel = h('select', { id: 'hb-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
   const xv = h('span', { class: 'num' }, st.xp + ' XP');
   const xr = h('input', { type: 'range', id: 'hb-xp', min: 5, max: 40, step: 5, value: st.xp, oninput: e => { st.xp = Number(e.target.value); xv.textContent = st.xp + ' XP'; } });
   return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
-    h('div', { class: 'fields' }, field('Qué harás cada día', tt, 'hb-title'), field('Ámbito', sel, 'hb-area'),
+    h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Ámbito', sel, 'hb-area'),
+      h('div', null, h('span', { class: 'label' }, 'Qué días · ' + daysLabel(st.days)), dayPick),
       h('div', null, h('label', { for: 'hb-xp' }, 'XP por día: ', xv), xr, h('p', { class: 'small faint', style: 'margin-top:6px' }, '5 un gesto de minutos · 15 media hora · 25-40 una hora o más de esfuerzo.'))),
     h('div', { class: 'actions' },
-      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp })); }, { busy: ui.busy.hab }),
+      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp, days: st.days })); }, { busy: ui.busy.hab }),
       x.id ? btn('Archivar', () => sheetRun('harch', () => api.archiveHabit(x.id)), { cls: 'line', busy: ui.busy.harch }) : null)];
 }
 
@@ -1285,7 +1389,7 @@ function sheetManual(sh) {
   return [head('Registrar sin IA'),
     h('div', { class: 'fields' }, field('Qué has hecho', tt, 'mn-text'), field('Ámbito', sel, 'mn-area'),
       h('div', null, h('label', { for: 'mn-min' }, 'Tiempo dedicado: ', mv), mr, h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Sin IA la XP sale solo del tiempo, con un máximo de 30 XP.'))),
-    btn('Registrar', () => sheetRun('man', async () => { await api.manualEntry(st.area, st.text.trim(), st.min); ui.draft = ''; store.del('p3678_draft'); ui.result = null; toast('+' + xpOf(st.min) + ' XP registrados'); }), { cls: 'block', busy: ui.busy.man })];
+    btn('Registrar', () => sheetRun('man', async () => { const e = await api.manualEntry(st.area, st.text.trim(), st.min); ui.draft = ''; store.del('p3678_draft'); ui.result = null; return e; }, { ok: e => '+' + e.xp + ' XP registrados', undo: e => ({ label: 'Deshacer', run: () => act('undo', () => api.deleteEntry(e.id), { ok: 'Registro deshecho' }).catch(() => {}) }) }), { cls: 'block', busy: ui.busy.man })];
 }
 
 function sheetMission(sh) {
@@ -1297,6 +1401,90 @@ function sheetMission(sh) {
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Ámbito', sel, 'ms-area'),
       h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP'))))),
     btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim())); }, { cls: 'block', busy: ui.busy.ms })];
+}
+
+
+// Ficha de un jugador de la liga, con cara a cara contra ti
+function sheetRival(sh) {
+  const rows = standings();
+  const r = rows.find(x => x.user_id === sh.user);
+  if (!r) return [head('Jugador'), emptyBox('Ya no está en la liga')];
+  const me = rows.find(x => x.isMe);
+  const m = monthOf(dk());
+  const metIn = x => x.ser.list.filter(p => monthOf(p.k) === m && p.st === 'met').length;
+  const pos = rows.indexOf(r) + 1;
+  const vsRow = (label, a, b, fmt = v => v) => h('div', { class: 'vs-row' },
+    h('b', { class: a > b ? 'win' : '' }, fmt(a)), h('span', null, label), h('b', { class: b > a ? 'win' : '' }, fmt(b)));
+  return [head(r.isMe ? 'Tu ficha' : r.username),
+    h('div', { class: 'card-head' }, avatar(r.username, r.color), h('div', { class: 'small muted', style: 'flex:1' }, pos + 'º en ' + monthName(m) + ' · ' + r.mxp + ' XP este mes · ' + r.ser.met + ' días cumplidos en total')),
+    h('div', { class: 'hero', style: 'padding:14px 16px 10px' },
+      h('div', { class: 'hero-top' }, h('span', { class: 'mono-label' }, 'Índice · día ' + r.ser.dayN), h('span', { class: 'mono-label' }, 'Racha ' + r.streak)),
+      h('div', { class: 'hero-num num', style: 'font-size:clamp(44px,14vw,64px)' }, pct(r.idx), h('small', null, '%')),
+      indexChart(r.ser)),
+    me && !r.isMe ? h('div', { class: 'card vs' },
+      h('div', { class: 'vs-row head' }, h('b', null, 'Tú'), h('span', { class: 'mono-label' }, 'Cara a cara'), h('b', null, r.username)),
+      vsRow('XP de ' + monthName(m), me.mxp, r.mxp),
+      vsRow('Días cumplidos este mes', metIn(me), metIn(r)),
+      vsRow('Índice', me.idx, r.idx, v => pct(v) + '%'),
+      vsRow('Racha', me.streak, r.streak),
+      vsRow('Mejor racha', me.ser.best, r.ser.best)) : null];
+}
+
+function sheetHow() {
+  const g = mySeries().todayGoal;
+  const item = (t, d) => h('div', { class: 'fb' }, h('b', null, t), h('span', { class: 'muted' }, d));
+  return [head('Cómo funciona'),
+    h('p', { class: 'formula', style: 'margin:0' }, '1,01', h('sup', null, '365'), ' = 37,78  →  +3678%', h('br'), '0,99', h('sup', null, '365'), ' = 0,03  →  −97%'),
+    item('Tu índice', `Cada día que llegas a tu mínimo (${g} XP) se multiplica por 1,01. Cada día que no, por 0,99. Un año entero al 1% son +3678%.`),
+    item('El día', 'Se cierra a medianoche, hora de Madrid. Lo que marques después cuenta para el día siguiente.'),
+    item('Comodines', 'Empiezas con uno y ganas otro cada 7 días seguidos (máximo 2). Si fallas un día y tienes comodín, se gasta solo: el índice no baja y no pierdes la racha.'),
+    item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por ámbito; sin IA, hasta 30 según el tiempo. Misiones de 5 a 100. Tope de 250 XP al día para que la liga sea justa.'),
+    item('Mínimo diario', 'Si lo cambias, cuenta desde mañana. Tu historial no se reescribe.'),
+    item('Liga', 'Gana quien más XP suma en el mes. El día 1, quien quedó último gira la ruleta del castigo.'),
+    btn('Entendido', closeSheet, { cls: 'block' })];
+}
+
+function sheetSuggest(sh) {
+  const a = areaById(sh.area);
+  return [head('Hábitos para ' + (a ? a.name : 'este ámbito')),
+    h('p', { class: 'small muted' }, 'Sugeridos a partir de tu objetivo y tus registros. Añade los que te encajen.'),
+    h('div', { class: 'list' }, sh.list.map((x, i) => {
+      const added = sh.added.includes(i);
+      return h('div', { class: 'row', style: 'align-items:flex-start' },
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, x.title),
+          x.why ? h('div', { class: 'mission-detail' }, x.why) : null,
+          h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, '+' + x.xp + ' XP'), h('span', null, daysLabel(x.days)))),
+        added ? h('span', { class: 'chip good' }, icon('check'), 'Añadido')
+          : btn('Añadir', () => act('sga' + i, () => api.saveHabit({ area_id: sh.area, title: x.title, xp: x.xp, days: x.days }), { ok: 'Hábito añadido' }).then(() => { sh.added.push(i); renderSheet(); }).catch(() => renderSheet()), { cls: 'sm', busy: ui.busy['sga' + i] }));
+    })),
+    btn('Hecho', closeSheet, { cls: 'block ghost' })];
+}
+
+// Mapa del año: una casilla por día, como el 1,01^365 que da nombre a la app
+function yearCard(ser) {
+  const t = dk();
+  const byK = new Map(ser.list.map(p => [p.k, p]));
+  const endSun = addDays(t, 7 - isoDow(t));
+  const start = addDays(endSun, -(53 * 7) + 1);
+  const cells = [], months = [];
+  let col = 0;
+  for (let k = start; k <= endSun; k = addDays(k, 1)) {
+    if (isoDow(k) === 1) { if (Number(k.slice(8)) <= 7) months.push(h('span', { style: `left:${col * 13}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3))); col++; }
+    const p = byK.get(k);
+    let cls = 'pre';
+    if (k > t) cls = 'fut';
+    else if (p) cls = p.st === 'met' ? (p.xp >= p.goal * 2 ? 'met3' : p.xp >= p.goal * 1.5 ? 'met2' : 'met') : p.st;
+    cells.push(h('i', { class: cls, title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') }));
+  }
+  const grid = h('div', { class: 'year-grid' }, cells);
+  const scroller = h('div', { class: 'year-scroll' }, h('div', { class: 'year-months' }, months), grid);
+  requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
+  const best = Math.max(1, ...ser.list.map(p => p.idx));
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'), h('span', { class: 'mono-label' }, ser.met + ' / 365')),
+    h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} días · ${ser.frozen} comodines usados`),
+    scroller,
+    h('div', { class: 'strip-legend' }, h('span', { class: 'key' }, h('i', { class: 'y1' }), 'Cumplido', h('i', { class: 'y3' }), 'Doble', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado')));
 }
 
 function sheetConfirm(sh) {
@@ -1340,18 +1528,24 @@ async function toggleHabit(hb, ev) {
     S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: hb.xp, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
     S.days[t] = (S.days[t] || 0) + hb.xp;
     popXp(ev, hb.xp);
+    if (navigator.vibrate) navigator.vibrate(10);
   } else {
     S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
     S.days[t] = Math.max(0, (S.days[t] || 0) - hb.xp);
   }
   render();
-  try { await act('h' + hb.id, () => api.toggleHabit(hb.id), { before }); } catch { await quiet(loadAll()); render(); }
+  try {
+    await act('h' + hb.id, () => api.toggleHabit(hb.id), { before, ok: r => r && r.done ? '+' + r.xp + ' XP · ' + hb.title : null, undo: r => r && r.done ? { label: 'Deshacer', run: () => toggleHabit(hb) } : null });
+  } catch { await quiet(loadAll()); render(); }
 }
 async function submitLog() {
   const text = ui.draft.trim();
   if (text.length < 3 || ui.busy.log) return;
   try {
-    const r = await act('log', () => api.ia('registro', { text }));
+    const r = await act('log', () => api.ia('registro', { text }), {
+      ok: r => r.items.length ? '+' + r.items.reduce((a, x) => a + x.xp, 0) + ' XP registrados' : null,
+      undo: r => r.items.length ? { label: 'Deshacer', run: () => act('undo', async () => { for (const x of r.items) await api.deleteEntry(x.id); ui.result = null; ui.draft = text; }, { ok: 'Registro deshecho' }).catch(() => {}) } : null
+    });
     ui.result = r;
     if (r.items.length) { ui.draft = ''; store.del('p3678_draft'); }
     render();
@@ -1369,7 +1563,7 @@ async function joinByCode(raw) {
   } catch { /* ya avisado */ }
 }
 function goTab(t) {
-  ui.tab = t; store.set('p3678_tab', t);
+  ui.enter = ui.tab !== t; ui.tab = t; store.set('p3678_tab', t);
   render();
   window.scrollTo(0, 0);
   if (t === 'liga' && S.leagueId) quiet(loadLeague().then(render));
@@ -1397,6 +1591,7 @@ function render() {
   const active = document.activeElement && document.activeElement.id;
   const sel = active && document.activeElement.selectionStart;
   main.replaceChildren(...[].concat(nodes).flat().filter(Boolean));
+  if (ui.enter) { ui.enter = false; main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); setTimeout(() => main.classList.remove('enter'), 600); }
   if (active) { const el = document.getElementById(active); if (el && el !== document.activeElement && main.contains(el)) { el.focus(); try { if (sel != null) el.setSelectionRange(sel, sel); } catch { /* no aplica */ } } }
   paintSync();
 }
@@ -1428,6 +1623,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.loaded && Date.now() - ui.lastLoad > 30000) quiet(loadAll().then(() => S.leagueId ? loadLeague() : null).then(render));
 });
 setInterval(() => { if (document.visibilityState === 'visible' && ui.tab === 'liga' && S.leagueId) quiet(loadLeague().then(render)); }, 60000);
+// Cada 30 s: cuenta atrás hasta medianoche y, si ha cambiado el día, recarga (racha e índice nuevos)
+let lastDay = dk();
+setInterval(() => {
+  const cd = document.getElementById('countdown');
+  if (cd) cd.textContent = hm(minutesToMidnight());
+  if (dk() !== lastDay && S.loaded) { lastDay = dk(); quiet(loadAll().then(render)); }
+}, 30000);
 
 // Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
 const params = new URLSearchParams(location.search);

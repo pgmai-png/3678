@@ -251,6 +251,34 @@ async function misiones(db: Db, uid: string, areaId: string) {
   return { missions: added };
 }
 
+// Sugerencias de hábitos: no se guardan; el cliente crea los que la persona elija
+async function habitos(db: Db, uid: string, areaId: string) {
+  const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
+  if (!area) throw new HttpError(400, "ambito_invalido");
+  const [{ data: current }, { data: recent }] = await Promise.all([
+    db.from("habits").select("title,xp,days").eq("user_id", uid).eq("archived", false),
+    db.from("entries").select("text,xp,day").eq("user_id", uid).eq("area_id", areaId).order("created_at", { ascending: false }).limit(8),
+  ]);
+  const prompt =
+    `Eres el diseñador de hábitos de 3678%, una app para mejorar un 1% cada día. Hoy es ${madridToday()}.\n` +
+    `ÁMBITO: ${JSON.stringify({ nombre: area.name, objetivo: area.goal, contexto: area.context })}\n` +
+    `HÁBITOS QUE YA TIENE (no los repitas): ${JSON.stringify((current ?? []).map((h: { title: string }) => h.title))}\n` +
+    `ÚLTIMOS REGISTROS DEL ÁMBITO: ${JSON.stringify(recent ?? [])}\n\n` +
+    "Propón exactamente 3 hábitos pequeños, concretos y repetibles que acerquen al objetivo. Cada uno: título de máximo 50 caracteres " +
+    "que empiece por un verbo, XP de 5 a 40 según el esfuerzo (5 = 5 minutos, 15 = media hora, 25-40 = una hora o más), " +
+    "dias = lista de días de la semana en que tiene sentido hacerlo (1 = lunes … 7 = domingo; los 7 si es diario) y un motivo de una frase.\n" +
+    STYLE + '\nEsquema: {"habitos":[{"titulo":"","xp":0,"dias":[1,2,3,4,5,6,7],"motivo":""}]}';
+  const out = await askAI(prompt);
+  const list = ((Array.isArray(out.habitos) ? out.habitos : []) as Record<string, unknown>[])
+    .filter((x) => x?.titulo).slice(0, 3).map((x) => {
+      const dias = (Array.isArray(x.dias) ? x.dias : []).map(Number).filter((d) => d >= 1 && d <= 7);
+      const mask = dias.length ? dias.reduce((m, d) => m | (1 << (d - 1)), 0) : 127;
+      return { title: cut(x.titulo, 60), xp: clamp(Math.round(Number(x.xp) / 5) * 5 || 15, 5, 40), days: mask, why: cut(x.motivo, 200) };
+    });
+  if (!list.length) throw new HttpError(502, "ia_formato");
+  return { habits: list };
+}
+
 async function informe(db: Db, uid: string) {
   const from = daysAgo(13);
   const [{ data: areas }, { data: entries }, { data: prof }] = await Promise.all([
@@ -314,7 +342,7 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? "");
-    if (!["registro", "misiones", "informe"].includes(action)) throw new HttpError(400, "accion");
+    if (!["registro", "misiones", "informe", "habitos"].includes(action)) throw new HttpError(400, "accion");
 
     const { data: ok, error } = await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS });
     if (error) throw new HttpError(500, "bd_error");
@@ -322,6 +350,7 @@ Deno.serve(async (req) => {
 
     if (action === "registro") return json(await registro(admin, user.id, String(body.text ?? "")));
     if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? "")));
+    if (action === "habitos") return json(await habitos(admin, user.id, String(body.area_id ?? "")));
     return json(await informe(admin, user.id));
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);

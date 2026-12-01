@@ -323,3 +323,62 @@ details[open] summary::before{content:'− '}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* ─── v2: héroe ─── */
+.hero-info{display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:var(--hero-2);font:500 10.5px/1.2 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 0 4px 6px}
+.hero-info svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+@media (hover:hover){.hero-info:hover{color:var(--hero-ink)}}
+.hero-chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 2px}
+.hc{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:7px;background:var(--hero-3);color:var(--hero-ink);font:500 11px var(--f-mono);font-variant-numeric:tabular-nums}
+.hc b{font-weight:600}
+.hc svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.hc.up{background:rgba(255,255,255,.95);color:var(--hero)}
+.hc.down{background:rgba(0,0,0,.22)}
+
+/* ─── v2: días del hábito ─── */
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.days button{min-height:42px;border-radius:10px;border:1.5px solid var(--line2);background:none;font:700 14px var(--f-mono);color:var(--t3)}
+.days button[aria-pressed="true"]{background:var(--t1);border-color:var(--t1);color:var(--bg)}
+
+/* ─── v2: liga ─── */
+button.lane{width:100%;border:0;background:none;text-align:left;color:inherit;font:inherit;cursor:pointer}
+button.lane.me{background:color-mix(in srgb,var(--pc) 7%,transparent)}
+@media (hover:hover){button.lane:hover{background:var(--s2)}}
+.vs{gap:0;padding:6px 14px}
+.vs-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:9px 0;font-size:13px;color:var(--t2);text-align:center}
+.vs-row+.vs-row{border-top:1px solid var(--line)}
+.vs-row b{font:700 16px var(--f-mono);color:var(--t2);font-variant-numeric:tabular-nums}
+.vs-row b:first-child{text-align:left}.vs-row b:last-child{text-align:right}
+.vs-row b.win{color:var(--up)}
+.vs-row.head b{font:800 14px var(--f-display);color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ─── v2: tu año ─── */
+.year-scroll{overflow-x:auto;scrollbar-width:none;padding-bottom:4px;margin:0 -4px;padding-left:4px;padding-right:4px}
+.year-months{position:relative;height:14px;font:500 9.5px var(--f-mono);color:var(--t3);min-width:max-content}
+.year-months span{position:absolute;top:0}
+.year-grid{display:grid;grid-template-rows:repeat(7,11px);grid-auto-flow:column;grid-auto-columns:11px;gap:2px;width:max-content}
+.year-grid i{border-radius:2.5px;background:var(--s2)}
+.year-grid i.pre,.year-grid i.fut{background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.year-grid i.fut{box-shadow:none}
+.year-grid i.met,.strip-legend .y1{background:color-mix(in srgb,var(--accent) 55%,var(--s1))}
+.year-grid i.met2{background:color-mix(in srgb,var(--accent) 78%,var(--s1))}
+.year-grid i.met3,.strip-legend .y3{background:var(--accent)}
+.year-grid i.frozen{background:repeating-linear-gradient(135deg,var(--s3) 0 2px,var(--s1) 2px 4px)}
+.year-grid i.miss{background:var(--down-soft);box-shadow:inset 0 -2px 0 var(--down)}
+.year-grid i.pending{background:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
+
+/* ─── v2: aviso con deshacer ─── */
+.toast{display:flex;align-items:center;justify-content:center;gap:12px;width:max-content}
+.toast>span{min-width:0;text-wrap:balance}
+.toast.has-action{pointer-events:auto}
+.toast button{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:inherit;font:700 13px var(--f-body);padding:6px 4px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.toast button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.toast.bad{background:var(--down);color:#fff}
+
+/* ─── v2: entrada de pestaña ─── */
+main.enter>*{animation:rise .42s var(--ease) both}
+main.enter>*:nth-child(2){animation-delay:.04s}
+main.enter>*:nth-child(3){animation-delay:.08s}
+main.enter>*:nth-child(4){animation-delay:.12s}
+main.enter>*:nth-child(n+5){animation-delay:.16s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
