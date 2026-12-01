@@ -1227,14 +1227,15 @@ function radarCard() {
   svg.append(s('polygon', { class: 'prev', points: poly(infos.map(o => o.prev)) }));
   svg.append(s('polygon', { class: 'now', points: poly(infos.map(o => o.val)) }));
 
-  const readout = h('div', { class: 'radar-readout', 'aria-live': 'polite' });
+  let current = [...infos].sort((a, b) => b.x.xp - a.x.xp)[0];
+  const readout = h('button', { type: 'button', class: 'radar-readout', 'aria-live': 'polite', onclick: () => { ui.misArea = current.a.id; ui.misCat = 'all'; goTab('misiones'); } });
   const showInfo = o => {
+    current = o;
     readout.replaceChildren(
       h('span', { style: 'display:inline-flex;align-items:center;gap:8px' }, h('span', { class: 'dot-c', vars: { '--c': color(o.a.color) } }), h('b', null, o.a.name), h('span', null, 'Nv ' + o.li.level)),
-      h('span', null, nf0.format(o.x.xp) + ' XP · ', h('span', { class: o.x.xp7 ? 'up' : '' }, '+' + o.x.xp7 + ' esta sem.')));
+      h('span', { style: 'display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap' }, nf0.format(o.x.xp) + ' XP · ', h('span', { class: o.x.xp7 ? 'up' : '' }, '+' + o.x.xp7 + ' esta sem.'), h('span', { class: 'radar-go' }, 'Misiones →')));
   };
-  const topArea = [...infos].sort((a, b) => b.x.xp - a.x.xp)[0];
-  showInfo(topArea);
+  showInfo(current);
 
   // Nodos luminosos por ámbito y etiquetas con nivel
   infos.forEach((o, i) => {
@@ -1279,16 +1280,18 @@ function viewAmbitos() {
     const habits = S.habits.filter(hb => hb.area_id === a.id);
     const activeCount = S.missions.filter(m => m.status === 'activa' && m.expires_on >= today && m.area_id === a.id).length;
     const openMissions = () => { ui.misArea = a.id; ui.misCat = 'all'; goTab('misiones'); };
-    out.push(h('section', { class: 'card' },
-      h('div', { class: 'card-head area-open', onclick: openMissions }, aico(a, true), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, a.name), h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta semana')), h('span', { class: 'lv' }, 'Nv ' + li.level),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: e => { e.stopPropagation(); openSheet({ type: 'area', area: a }); } }, icon('editar'))),
+    out.push(h('section', {
+      class: 'card area-card',
+      tabindex: 0,
+      onclick: e => { if (e.target.closest('button,a,input,select,textarea')) return; openMissions(); },
+      onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openMissions(); } }
+    },
+      h('div', { class: 'card-head' }, aico(a, true), h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, a.name), h('div', { class: 'small faint num' }, li.cur + ' / ' + li.span + ' XP · +' + x.xp7 + ' esta sem.' + (activeCount ? ' · ' + activeCount + (activeCount === 1 ? ' misión' : ' misiones') : ''))), h('span', { class: 'lv' }, 'Nv ' + li.level), h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + a.name, onclick: () => openSheet({ type: 'area', area: a }) }, icon('editar'))),
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
       Array.isArray(a.categories) && a.categories.length ? h('div', { class: 'cat-chips' },
         a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => { ui.misArea = a.id; ui.misCat = c; goTab('misiones'); } }, c))) : null,
-      h('button', { type: 'button', class: 'area-missions-btn', onclick: openMissions },
-        h('span', { style: 'display:inline-flex;align-items:center;gap:8px' }, icon('bandera'), activeCount ? 'Misiones · ' + activeCount + (activeCount === 1 ? ' activa' : ' activas') : 'Ver misiones'),
-        h('span', { class: 'arr', 'aria-hidden': 'true' }, '→')),
       h('div', { class: 'habit-list' },
         habits.map(hb => {
           const w7 = addDays(dk(), -6);
