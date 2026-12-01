@@ -63,10 +63,10 @@ const TEMPLATES = [
 ];
 const ERR = {
   tope_diario: 'Has llegado al tope de 250 XP de hoy. Mañana más.',
-  ambito_invalido: 'Ese ámbito ya no existe. Recarga la app.',
+  ambito_invalido: 'Esa habilidad ya no existe. Recarga la app.',
   habito_no_hoy: 'Ese hábito no toca hoy.',
   sin_dispositivos: 'Este dispositivo no está suscrito. Activa el recordatorio primero.',
-  demasiados_ambitos: 'Puedes tener como mucho 12 ámbitos.',
+  demasiados_ambitos: 'Puedes tener como mucho 12 habilidades.',
   demasiados_habitos: 'Máximo 8 hábitos activos. Archiva alguno antes de crear otro.',
   demasiadas_misiones: 'Tienes 15 misiones activas. Completa o descarta alguna antes.',
   mision_caducada: 'Esa misión ya ha caducado.',
@@ -84,7 +84,7 @@ const ERR = {
   ia_sin_configurar: 'La IA no está configurada en el servidor. Registra sin IA.',
   ia_error: 'La IA no ha respondido bien. Inténtalo otra vez.',
   ia_formato: 'La IA no ha respondido bien. Inténtalo otra vez.',
-  sin_ambitos: 'Crea primero un ámbito.',
+  sin_ambitos: 'Crea primero una habilidad.',
   nombre_usado: 'Ese nombre ya está cogido. Prueba otro.',
   red: 'Sin conexión. Revisa la red e inténtalo de nuevo.',
   sesion: 'Tu sesión ha caducado. Entra otra vez.'
@@ -445,7 +445,7 @@ function demoApi() {
         const text = String(payload.text || '').trim();
         if (text.length < 3) fail('texto_corto');
         const { hits, min } = fakeScore(text);
-        if (!hits.length) return { items: [], nota: 'Modo demo: no he reconocido ningún ámbito en el texto. Nombra la actividad (por ejemplo «estudié», «entrené», «ahorré») o usa «Sin IA».' };
+        if (!hits.length) return { items: [], nota: 'Modo demo: no he reconocido ninguna habilidad en el texto. Nombra la actividad (por ejemplo «estudié», «entrené», «ahorré») o usa «Sin IA».' };
         const items = [];
         for (const a of hits.slice(0, 2)) {
           try {
@@ -639,7 +639,7 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, diarioArea: 'all', diarioQuery: '', diarioLimit: 30, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'hoy', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
   ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
@@ -817,7 +817,7 @@ function indexChart(ser) {
 }
 
 // ─── Vistas ──────────────────────────────────────────────────────────────────
-const TABS = [['hoy', 'Hoy', 'hoy'], ['ambitos', 'Ámbitos', 'radar'], ['liga', 'Liga', 'trofeo'], ['tu', 'Tú', 'yo']];
+const TABS = [['hoy', 'Hoy', 'hoy'], ['ambitos', 'Habilidades', 'radar'], ['liga', 'Liga', 'trofeo'], ['tu', 'Tú', 'yo']];
 
 function viewHoy() {
   const ser = mySeries();
@@ -927,7 +927,7 @@ function viewHoy() {
       ta,
       h('div', { class: 'composer-meta' }, h('span', null, 'Ctrl+Enter para enviar'), cnt),
       h('div', { class: 'composer-foot' },
-        h('span', { class: 'small faint', style: 'flex:1;min-width:160px' }, DEMO ? 'Modo demo: puntuación aproximada sin IA.' : 'La IA lo reparte entre tus ámbitos y puntúa el esfuerzo real.'),
+        h('span', { class: 'small faint', style: 'flex:1;min-width:160px' }, DEMO ? 'Modo demo: puntuación aproximada sin IA.' : 'La IA lo reparte entre tus habilidades y puntúa el esfuerzo real.'),
         h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('A mano', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
     resultCards()));
 
@@ -939,7 +939,7 @@ function viewHoy() {
 function resultCards() {
   const r = ui.result;
   if (!r) return null;
-  if (!r.items.length) return h('div', { class: 'notice bad', role: 'status' }, r.nota === 'tope_diario' ? ERR.tope_diario : (r.nota || 'No he podido asociarlo a ningún ámbito. Prueba a ser más concreto.'));
+  if (!r.items.length) return h('div', { class: 'notice bad', role: 'status' }, r.nota === 'tope_diario' ? ERR.tope_diario : (r.nota || 'No he podido asociarlo a ninguna habilidad. Prueba a ser más concreto.'));
   return h('div', { class: 'sec', role: 'status' }, r.items.map(it => {
     const a = areaById(it.areaId);
     if (!a) return null;
@@ -1020,7 +1020,7 @@ function viewMisiones() {
   if (filteredArea) {
     const x = axp(filteredArea.id), li = levelInfo(x.xp, 25);
     out.push(h('section', { class: 'card area-detail-hero', vars: { '--c': color(filteredArea.color) } },
-      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Ámbitos'),
+      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
       h('div', { class: 'card-head' },
         aico(filteredArea, true),
         h('div', { style: 'flex:1;min-width:0' },
@@ -1031,11 +1031,11 @@ function viewMisiones() {
       filteredArea.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), filteredArea.goal) : null));
   } else {
     out.push(
-      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Ámbitos'),
+      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
       h('div', null,
         h('h1', { class: 'page-title' }, 'Misiones'),
         h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.')));
-    out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por ámbito' },
+    out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por habilidad' },
       h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
       S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
   }
@@ -1058,9 +1058,27 @@ function viewMisiones() {
     any = true;
     out.push(h('section', { class: 'sec' }, secHead(title, h('span', { class: 'mono-label' }, list.length)), h('div', { class: 'list' }, list.map(missionRow))));
   }
-  if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero un ámbito.'));
+  if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero una habilidad.'));
   if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
     h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.category ? h('span', { class: 'cat-pill' }, m.category) : null, m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
+  if (filteredArea) {
+    const areaHabits = S.habits.filter(hb => hb.area_id === filteredArea.id);
+    const w7 = addDays(t, -6);
+    out.push(h('section', { class: 'sec' },
+      secHead('Hábitos de esta habilidad', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
+      h('div', { class: 'card' },
+        areaHabits.length
+          ? h('div', { class: 'habit-list' }, areaHabits.map(hb => {
+              const done7 = new Set(S.entries.filter(e => e.habit_id === hb.id && e.day >= w7).map(e => e.day)).size;
+              return h('div', { class: 'habit-line' },
+                h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days) + (done7 ? ' · ' + done7 + '/7 sem.' : ''))),
+                h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'));
+            }))
+          : h('p', { class: 'small muted' }, 'Sin hábitos en esta habilidad todavía.'),
+        h('div', { class: 'actions' },
+          btn('Hábito', () => openSheet({ type: 'habit', area: filteredArea.id }), { cls: 'sm line', ico: 'mas' }),
+          btn('Sugerir con IA', () => act('sug' + filteredArea.id, () => api.ia('habitos', { area_id: filteredArea.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: filteredArea.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + filteredArea.id] })))));
+  }
   return out;
 }
 
@@ -1108,7 +1126,7 @@ function viewLiga() {
           h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[f.kind]), h('span', null, f.area_name), h('span', null, dateLabel(dk(new Date(f.created_at))) + ', ' + timeLabel(f.created_at)), h('span', { class: 'up', style: 'font-family:var(--f-mono);font-weight:600' }, '+' + f.xp))),
         mine ? (f.kudos ? h('span', { class: 'kudo', title: 'Ánimos recibidos' }, icon('pulgar'), f.kudos) : null)
           : h('button', { class: 'kudo', type: 'button', 'aria-pressed': f.mine ? 'true' : 'false', 'aria-label': 'Dar ánimo a ' + p.username, onclick: () => act('k' + f.id, () => api.kudos(f.id), { reload: false, league: true }).catch(() => {}) }, icon('pulgar'), f.kudos || ''));
-    })) : emptyBox('Sin actividad esta semana', 'Lo que marquéis aparecerá aquí. De los registros libres solo se ve el ámbito, no el texto.')));
+    })) : emptyBox('Sin actividad esta semana', 'Lo que marquéis aparecerá aquí. De los registros libres solo se ve la habilidad, no el texto.')));
 
   // Mes pasado y ruleta
   const pm = prevMonth(monthOf(dk()));
@@ -1198,13 +1216,13 @@ async function doSpin() {
 function radarCard() {
   const areas = S.areas, n = areas.length;
   if (n < 3) return null;
-  const cx = 220, cy = 190, R = 104;
+  const cx = 220, cy = 200, R = 98;
   const cont = xp => { const i = levelInfo(xp, 25); return i.level - 1 + i.cur / i.span; };
   const infos = areas.map(a => { const x = axp(a.id); return { a, x, li: levelInfo(x.xp, 25), val: cont(x.xp), prev: cont(x.xp - x.xp7) }; });
   const max = Math.max(3, Math.ceil(Math.max(...infos.map(o => o.val))) + 1);
   const pt = (i, r) => { const ang = -Math.PI / 2 + 2 * Math.PI * i / n; return [cx + r * Math.cos(ang), cy + r * Math.sin(ang), Math.cos(ang), Math.sin(ang)]; };
   const poly = vals => vals.map((v, i) => pt(i, Math.max(0.14, v) / max * R).slice(0, 2).map(x => x.toFixed(1)).join(',')).join(' ');
-  const svg = s('svg', { class: 'radar', viewBox: '0 0 440 380', role: 'img', 'aria-label': 'Radar de niveles: ' + infos.map(o => o.a.name + ' nivel ' + o.li.level).join(', ') });
+  const svg = s('svg', { class: 'radar', viewBox: '0 0 440 390', role: 'img', 'aria-label': 'Radar de niveles: ' + infos.map(o => o.a.name + ' nivel ' + o.li.level).join(', ') });
 
   // Degradados y resplandor neón
   svg.append(s('defs', null,
@@ -1282,13 +1300,12 @@ function radarCard() {
 }
 
 function viewAmbitos() {
-  const out = [h('div', { class: 'sec-head', style: 'align-items:flex-end' }, h('h1', { class: 'page-title' }, 'Ámbitos'), btn('Añadir', () => openSheet({ type: 'area' }), { cls: 'sm', ico: 'mas' }))];
-  if (!S.areas.length) { out.push(emptyBox('Sin ámbitos', 'Cada ámbito tiene su nivel, su objetivo y sus hábitos.')); return out; }
+  const out = [h('div', { class: 'sec-head', style: 'align-items:flex-end' }, h('h1', { class: 'page-title' }, 'Habilidades'), btn('Añadir', () => openSheet({ type: 'area' }), { cls: 'sm', ico: 'mas' }))];
+  if (!S.areas.length) { out.push(emptyBox('Sin habilidades', 'Cada habilidad tiene su nivel, su objetivo y sus hábitos.')); return out; }
   out.push(radarCard());
   const today = dk();
   for (const a of S.areas) {
     const x = axp(a.id), li = levelInfo(x.xp, 25);
-    const habits = S.habits.filter(hb => hb.area_id === a.id);
     const activeCount = S.missions.filter(m => m.status === 'activa' && m.expires_on >= today && m.area_id === a.id).length;
     const cardEl = h('section', {
       class: 'card area-card',
@@ -1301,48 +1318,9 @@ function viewAmbitos() {
       bar(li.pct, color(a.color), 'area' + a.id),
       a.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), a.goal) : h('div', { class: 'small faint' }, 'Sin objetivo. Añade uno para que la IA te dé consejos útiles.'),
       Array.isArray(a.categories) && a.categories.length ? h('div', { class: 'cat-chips' },
-        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => openAreaMissions(a.id, cardEl, c) }, c))) : null,
-      h('div', { class: 'habit-list' },
-        habits.map(hb => {
-          const w7 = addDays(dk(), -6);
-          const done7 = new Set(S.entries.filter(e => e.habit_id === hb.id && e.day >= w7).map(e => e.day)).size;
-          return h('div', { class: 'habit-line' },
-            h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days) + (done7 ? ' · ' + done7 + '/7 sem.' : ''))),
-            h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'));
-        }),
-        h('div', { class: 'actions', style: 'margin-top:4px' },
-          btn('Hábito', () => openSheet({ type: 'habit', area: a.id }), { cls: 'sm line', ico: 'mas' }),
-          btn('Sugerir con IA', () => act('sug' + a.id, () => api.ia('habitos', { area_id: a.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: a.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + a.id] }))));
+        a.categories.map(c => h('button', { type: 'button', class: 'cat-chip', onclick: () => openAreaMissions(a.id, cardEl, c) }, c))) : null);
     out.push(cardEl);
   }
-  // Historial
-  const q = ui.diarioQuery.trim().toLowerCase();
-  const list = S.entries.filter(e => {
-    if (ui.diarioArea !== 'all' && e.area_id !== ui.diarioArea) return false;
-    if (!q) return true;
-    const a = areaById(e.area_id);
-    return (e.text || '').toLowerCase().includes(q) || (e.feedback || '').toLowerCase().includes(q) || (a && a.name.toLowerCase().includes(q));
-  });
-  const searchInp = h('input', { type: 'text', id: 'diario-q', value: ui.diarioQuery, placeholder: 'Buscar en el historial…', 'aria-label': 'Buscar en el historial', oninput: e => { ui.diarioQuery = e.target.value; ui.diarioLimit = 30; render(); } });
-  out.push(h('section', { class: 'sec' }, secHead('Historial', q ? h('span', { class: 'mono-label' }, list.length + (list.length === 1 ? ' resultado' : ' resultados')) : null),
-    h('div', { class: 'search-wrap' }, searchInp,
-      ui.diarioQuery ? h('button', { type: 'button', class: 'search-clear', 'aria-label': 'Limpiar búsqueda', onclick: () => { ui.diarioQuery = ''; ui.diarioLimit = 30; render(); } }, icon('cerrar')) : null),
-    h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar historial' },
-      h('button', { type: 'button', 'aria-pressed': ui.diarioArea === 'all' ? 'true' : 'false', onclick: () => { ui.diarioArea = 'all'; ui.diarioLimit = 30; render(); } }, 'Todo'),
-      S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.diarioArea === a.id ? 'true' : 'false', onclick: () => { ui.diarioArea = a.id; ui.diarioLimit = 30; render(); } }, a.name))),
-    list.length ? h('div', { class: 'list' }, list.slice(0, ui.diarioLimit).map(e => {
-      const a = areaById(e.area_id);
-      const canDel = e.kind === 'registro' && e.day === dk();
-      return h('div', { class: 'row', style: 'align-items:flex-start' }, aico(a),
-        h('div', { class: 'row-body' },
-          h('div', { class: 'row-title', style: 'font-weight:500' }, e.text),
-          h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[e.kind]), h('span', null, dateLabel(e.day) + ', ' + timeLabel(e.created_at)), a ? h('span', null, a.name) : null),
-          e.feedback ? h('div', { class: 'mission-detail' }, e.feedback) : null,
-          e.tip ? h('div', { class: 'mission-detail' }, h('b', null, 'Para mejorar: '), e.tip) : null),
-        h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end' }, h('span', { class: 'row-xp up' }, '+' + e.xp),
-          canDel ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Borrar registro', onclick: () => openSheet({ type: 'confirm', title: 'Borrar registro', text: 'Se restarán ' + e.xp + ' XP de hoy. Solo se pueden borrar registros del mismo día.', ok: 'Borrar', danger: true, run: () => act('del', () => api.deleteEntry(e.id)) }) }, icon('cerrar')) : null));
-    })) : emptyBox('Nada por aquí', 'Tus registros, hábitos y misiones cumplidas aparecerán en el historial.'),
-    list.length > ui.diarioLimit ? btn('Ver más', () => { ui.diarioLimit += 30; render(); }, { cls: 'ghost' }) : null));
   return out;
 }
 
@@ -1354,8 +1332,8 @@ const ACHS = [
   ['Club de los 100', 'Racha de 100 días', 'trofeo', 4, d => d.best >= 100],
   ['Despegue', 'Progreso por encima de +10%', 'sube', 2, d => d.idx >= 1.1],
   ['Al doble', 'Progreso por encima de +100%', 'sube', 6, d => d.idx >= 2],
-  ['Especialista', 'Nivel 5 en un ámbito', 'diana', 0, d => d.maxArea >= 5],
-  ['Vida en equilibrio', '3 ámbitos en nivel 3', 'radar', 7, d => d.areas3 >= 3],
+  ['Especialista', 'Nivel 5 en una habilidad', 'diana', 0, d => d.maxArea >= 5],
+  ['Vida en equilibrio', '3 habilidades en nivel 3', 'radar', 7, d => d.areas3 >= 3],
   ['Cazador de retos', '10 misiones cumplidas', 'bandera', 1, d => d.missions >= 10],
   ['Día perfecto', '250 XP en un mismo día', 'pesa', 3, d => d.maxDay >= DAY_CAP],
   ['Constancia real', '50 días cumplidos', 'check', 2, d => d.met >= 50]
@@ -1387,7 +1365,7 @@ function viewTu() {
   const an = S.analysis;
   const inf = h('section', { class: 'sec' }, secHead('Informe semanal'),
     h('div', { class: 'card' },
-      h('p', { class: 'small muted' }, 'La IA revisa tus dos últimas semanas, detecta el ámbito que estás dejando de lado y te propone un foco.'),
+      h('p', { class: 'small muted' }, 'La IA revisa tus dos últimas semanas, detecta la habilidad que estás dejando de lado y te propone un foco.'),
       btn(an ? 'Analizar de nuevo' : 'Analizar mi semana', () => act('inf', () => api.ia('informe', {})).catch(() => {}), { busy: ui.busy.inf, ico: 'chispa' })));
   if (an && an.data) {
     const x = an.data, neg = areaById(x.descuidadoId);
@@ -1454,10 +1432,10 @@ function viewTu() {
       btn('Exportar datos', exportJson, { cls: 'ghost', ico: 'compartir' }),
       DEMO ? btn('Reiniciar demo', () => openSheet({ type: 'confirm', title: 'Reiniciar la demo', text: 'Se borran todos los datos de prueba de este navegador.', ok: 'Reiniciar', danger: true, run: async () => { api.reset(); S.me = null; await loadAll(); render(); } }), { cls: 'line' })
         : btn('Cerrar sesión', async () => { await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
-      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus ámbitos, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
+      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
     h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
-      : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y el ámbito de tus registros.')));
+      : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y la habilidad de tus registros.')));
   return out;
 }
 
@@ -1609,13 +1587,13 @@ function viewOnboarding() {
   }
   const gv = h('span', { class: 'num' }, ui.obGoal + ' XP');
   return [h('div', { class: 'auth', style: 'justify-content:flex-start' },
-    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus ámbitos'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Cada una trae un hábito diario de ejemplo; podrás cambiarlo todo.')),
-    h('div', { class: 'templates', role: 'group', 'aria-label': 'Ámbitos' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
+    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Cada una trae un hábito diario de ejemplo; podrás cambiarlo todo.')),
+    h('div', { class: 'templates', role: 'group', 'aria-label': 'Habilidades' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
     h('div', null, h('label', { for: 'ob-goal' }, 'Meta diaria para sumar el 1%: ', gv),
       h('input', { type: 'range', id: 'ob-goal', min: 10, max: 200, step: 5, value: ui.obGoal, oninput: e => { ui.obGoal = Number(e.target.value); gv.textContent = ui.obGoal + ' XP'; } }),
       h('p', { class: 'small faint', style: 'margin-top:6px' }, '40 XP equivalen a unos 60-90 minutos de esfuerzo real repartido en el día.')),
     btn('Empezar', () => act('ob2', async () => {
-      if (!ui.obPick.length) throw new AppError('Elige al menos un ámbito.');
+      if (!ui.obPick.length) throw new AppError('Elige al menos una habilidad.');
       await api.updateProfile(S.me.username, S.me.color, ui.obGoal);
       let pos = 0;
       for (const i of [...ui.obPick].sort((a, b) => a - b)) {
@@ -1662,7 +1640,7 @@ function sheetArea(sh) {
   const addCat = () => {
     const v = st.catInput.trim().slice(0, 30);
     if (!v) return;
-    if (st.categories.length >= 8) return toast('Máximo 8 categorías por ámbito');
+    if (st.categories.length >= 8) return toast('Máximo 8 categorías por habilidad');
     if (st.categories.some(c => c.toLowerCase() === v.toLowerCase())) { st.catInput = ''; renderSheet(); return; }
     st.categories.push(v); st.catInput = ''; renderSheet();
   };
@@ -1672,7 +1650,7 @@ function sheetArea(sh) {
     if (st.catInput.trim() && st.categories.length < 8 && !st.categories.some(c => c.toLowerCase() === st.catInput.trim().toLowerCase())) st.categories.push(st.catInput.trim().slice(0, 30));
     sheetRun('area', () => api.saveArea({ id: a.id, name: st.name.trim(), icon: st.icon, color: st.color, goal: st.goal.trim(), context: st.context.trim(), categories: st.categories, position: a.id ? a.position : S.areas.length }));
   };
-  return [head(a.id ? 'Editar ámbito' : 'Nuevo ámbito'),
+  return [head(a.id ? 'Editar habilidad' : 'Nueva habilidad'),
     h('div', { class: 'fields' },
       field('Nombre', nm, 'ar-name'),
       h('div', null, h('span', { class: 'label' }, 'Icono'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Icono' }, AREA_ICONS.map(ic => h('button', { type: 'button', 'aria-label': ic, 'aria-pressed': st.icon === ic ? 'true' : 'false', onclick: () => { st.icon = ic; renderSheet(); } }, icon(ic))))),
@@ -1684,15 +1662,15 @@ function sheetArea(sh) {
         h('div', { class: 'cat-add' }, catInp, btn('Añadir', addCat, { cls: 'sm ghost', disabled: st.categories.length >= 8 })),
         st.categories.length ? h('div', { class: 'cat-chips', style: 'margin-top:8px' }, st.categories.map((c, idx) =>
           h('span', { class: 'cat-chip edit' }, c, h('button', { type: 'button', 'aria-label': 'Quitar ' + c, onclick: () => { st.categories.splice(idx, 1); renderSheet(); } }, '×'))))
-          : h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Divide el ámbito si quieres crear y filtrar misiones por subtema.'))),
-    st.del ? h('div', { class: 'fields' }, h('div', { class: 'notice bad' }, 'Se borran el ámbito, sus hábitos, sus misiones y toda su XP. Tu índice y tu posición en la liga pueden bajar. No se puede deshacer.'),
+          : h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Divide la habilidad si quieres crear y filtrar misiones por subtema.'))),
+    st.del ? h('div', { class: 'fields' }, h('div', { class: 'notice bad' }, 'Se borran la habilidad, sus hábitos, sus misiones y toda su XP. Tu índice y tu posición en la liga pueden bajar. No se puede deshacer.'),
       h('div', { class: 'actions' }, btn('Sí, borrar', () => sheetRun('adel', () => api.deleteArea(a.id)), { cls: 'danger', busy: ui.busy.adel }), btn('Cancelar', () => { st.del = false; renderSheet(); }, { cls: 'ghost' })))
-      : h('div', { class: 'actions' }, btn(a.id ? 'Guardar' : 'Crear ámbito', save, { busy: ui.busy.area }), a.id ? btn('Borrar', () => { st.del = true; renderSheet(); }, { cls: 'line' }) : null)];
+      : h('div', { class: 'actions' }, btn(a.id ? 'Guardar' : 'Crear habilidad', save, { busy: ui.busy.area }), a.id ? btn('Borrar', () => { st.del = true; renderSheet(); }, { cls: 'line' }) : null)];
 }
 
 function sheetHabit(sh) {
   const x = sh.habit || {};
-  if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero un ámbito', null, btn('Crear ámbito', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
+  if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero una habilidad', null, btn('Crear habilidad', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
   const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id, days: x.days || 127 });
   const dayPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Días de la semana' }, DOW.map((d, i) => h('button', { type: 'button', 'aria-label': DOW_LONG[i], 'aria-pressed': st.days & (1 << i) ? 'true' : 'false', onclick: () => { const nx = st.days ^ (1 << i); if (nx) { st.days = nx; renderSheet(); } } }, d)));
   const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
@@ -1700,7 +1678,7 @@ function sheetHabit(sh) {
   const xv = h('span', { class: 'num' }, st.xp + ' XP');
   const xr = h('input', { type: 'range', id: 'hb-xp', min: 5, max: 40, step: 5, value: st.xp, oninput: e => { st.xp = Number(e.target.value); xv.textContent = st.xp + ' XP'; } });
   return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
-    h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Ámbito', sel, 'hb-area'),
+    h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Habilidad', sel, 'hb-area'),
       h('div', null, h('span', { class: 'label' }, 'Qué días · ' + daysLabel(st.days)), dayPick),
       h('div', null, h('label', { for: 'hb-xp' }, 'XP por día: ', xv), xr, h('p', { class: 'small faint', style: 'margin-top:6px' }, '5 un gesto de minutos · 15 media hora · 25-40 una hora o más de esfuerzo.'))),
     h('div', { class: 'actions' },
@@ -1709,7 +1687,7 @@ function sheetHabit(sh) {
 }
 
 function sheetManual(sh) {
-  if (!S.areas.length) return [head('Registrar sin IA'), emptyBox('Crea primero un ámbito')];
+  if (!S.areas.length) return [head('Registrar sin IA'), emptyBox('Crea primero una habilidad')];
   const st = sh.st || (sh.st = { text: sh.text || '', area: S.areas[0].id, min: 30 });
   const tt = h('textarea', { id: 'mn-text', rows: 3, maxlength: 600, oninput: e => { st.text = e.target.value; } }); tt.value = st.text;
   const sel = h('select', { id: 'mn-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
@@ -1717,7 +1695,7 @@ function sheetManual(sh) {
   const mv = h('span', { class: 'num' }, st.min + ' min → ' + xpOf(st.min) + ' XP');
   const mr = h('input', { type: 'range', id: 'mn-min', min: 5, max: 180, step: 5, value: st.min, oninput: e => { st.min = Number(e.target.value); mv.textContent = st.min + ' min → ' + xpOf(st.min) + ' XP'; } });
   return [head('Registrar sin IA'),
-    h('div', { class: 'fields' }, field('Qué has hecho', tt, 'mn-text'), field('Ámbito', sel, 'mn-area'),
+    h('div', { class: 'fields' }, field('Qué has hecho', tt, 'mn-text'), field('Habilidad', sel, 'mn-area'),
       h('div', null, h('label', { for: 'mn-min' }, 'Tiempo dedicado: ', mv), mr, h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Sin IA la XP sale solo del tiempo, con un máximo de 30 XP.'))),
     btn('Registrar', () => sheetRun('man', async () => { const e = await api.manualEntry(st.area, st.text.trim(), st.min); ui.draft = ''; store.del('p3678_draft'); ui.result = null; return e; }, { ok: e => '+' + e.xp + ' XP registrados', undo: e => ({ label: 'Deshacer', run: () => act('undo', () => api.deleteEntry(e.id), { ok: 'Registro deshecho' }).catch(() => {}) }) }), { cls: 'block', busy: ui.busy.man })];
 }
@@ -1734,7 +1712,7 @@ function sheetMission(sh) {
     cats.map(c => h('option', { value: c, selected: st.category === c ? 'selected' : null }, c))) : null;
   const xp = { diaria: 10, semanal: 30, reto: 60 };
   return [head('Nueva misión'),
-    h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Ámbito', sel, 'ms-area'),
+    h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
       h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP'))))),
     btn('Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim(), st.category)); }, { cls: 'block', busy: ui.busy.ms })];
@@ -1775,7 +1753,7 @@ function sheetHow() {
     item('Tu índice', `Cada día que llegas a tu mínimo (${g} XP) se multiplica por 1,01. Cada día que no, por 0,99. Un año entero al 1% son +3678%.`),
     item('El día', 'Se cierra a medianoche, hora de Madrid. Lo que marques después cuenta para el día siguiente.'),
     item('Comodines', 'Empiezas con uno y ganas otro cada 7 días seguidos (máximo 2). Si fallas un día y tienes comodín, se gasta solo: el índice no baja y no pierdes la racha.'),
-    item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por ámbito; sin IA, hasta 30 según el tiempo. Misiones de 5 a 100. Tope de 250 XP al día para que la liga sea justa.'),
+    item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por habilidad; sin IA, hasta 30 según el tiempo. Misiones de 5 a 100. Tope de 250 XP al día para que la liga sea justa.'),
     item('Mínimo diario', 'Si lo cambias, cuenta desde mañana. Tu historial no se reescribe.'),
     item('Liga', 'Gana quien más XP suma en el mes. El día 1, quien quedó último gira la ruleta del castigo.'),
     btn('Entendido', closeSheet, { cls: 'block' })];
@@ -1783,7 +1761,7 @@ function sheetHow() {
 
 function sheetSuggest(sh) {
   const a = areaById(sh.area);
-  return [head('Hábitos para ' + (a ? a.name : 'este ámbito')),
+  return [head('Hábitos para ' + (a ? a.name : 'esta habilidad')),
     h('p', { class: 'small muted' }, 'Sugeridos a partir de tu objetivo y tus registros. Añade los que te encajen.'),
     h('div', { class: 'list' }, sh.list.map((x, i) => {
       const added = sh.added.includes(i);

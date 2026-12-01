@@ -288,7 +288,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .radar .ring-bg{fill:rgba(110,145,255,.045)}
 .radar .grid{fill:none;stroke:rgba(165,192,255,.16);stroke-width:1}
 .radar .spoke{stroke:rgba(165,192,255,.14);stroke-width:1}
-.radar .now{fill:url(#radar-fill);stroke:url(#radar-stroke);stroke-width:2.6;stroke-linejoin:round;filter:url(#radar-glow);transform-origin:220px 190px;animation:radar-in .45s var(--ease) both;transition:opacity .3s}
+.radar .now{fill:url(#radar-fill);stroke:url(#radar-stroke);stroke-width:2.6;stroke-linejoin:round;filter:url(#radar-glow);transform-origin:220px 200px;animation:radar-in .45s var(--ease) both;transition:opacity .3s}
 @keyframes radar-in{from{opacity:0;transform:scale(0.92)}}
 .radar .prev{fill:rgba(255,255,255,.03);stroke:rgba(210,224,255,.45);stroke-width:1.4;stroke-dasharray:4 4;stroke-linejoin:round}
 .radar .lbl{fill:#F3F7FF;font:700 13px var(--f-body);letter-spacing:-.01em}
@@ -302,6 +302,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .radar-readout .up{color:#5CF2AE}
 .habit-list{display:flex;flex-direction:column;gap:4px}
 .habit-line{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;padding:6px 0;border-top:1px dashed var(--line)}
+.habit-line:first-child{border-top:0}
 .habit-line button{background:none;border:0;color:var(--t3);font-size:12.5px;font-weight:600;padding:6px}
 
 /* ─── Perfil / logros ─── */
