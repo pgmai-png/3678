@@ -10,8 +10,8 @@
 <meta name="theme-color" content="#EDEFEA" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0C0F0D" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.json">
-<link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg?v=2">
+<link rel="apple-touch-icon" href="icon-180.png?v=2">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -19,13 +19,24 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Martian+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
 <a class="skip-link" href="#main">Ir al contenido</a>
 <div id="app">
   <header id="top" class="top" hidden>
-    <button class="wordmark" id="go-home" type="button" aria-label="Ir a Hoy">3678<span>%</span></button>
+    <button class="wordmark" id="go-home" type="button" aria-label="Ir a Hoy">
+      <svg class="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
+        <defs><linearGradient id="bm-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4350FF"/><stop offset="100%" stop-color="#1923B0"/></linearGradient></defs>
+        <rect width="512" height="512" rx="120" fill="url(#bm-g)"/>
+        <path d="M94 384C205 380 286 352 342 278C372 238 390 188 404 126" fill="none" stroke="#fff" stroke-width="38" stroke-linecap="round"/>
+        <circle cx="404" cy="126" r="32" fill="#fff"/>
+        <circle cx="134" cy="136" r="24" fill="none" stroke="#fff" stroke-width="24"/>
+        <circle cx="216" cy="218" r="24" fill="none" stroke="#fff" stroke-width="24"/>
+        <line x1="224" y1="112" x2="124" y2="240" stroke="#fff" stroke-width="26" stroke-linecap="round"/>
+      </svg>
+      <span>3678<b>%</b></span>
+    </button>
     <div class="top-right">
       <span id="sync" class="sync" role="status" aria-live="polite"></span>
       <button id="go-me" class="me-btn" type="button" aria-label="Tu perfil"></button>
