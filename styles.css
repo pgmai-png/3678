@@ -17,7 +17,7 @@
   --f-body:'Archivo',system-ui,-apple-system,'Segoe UI',sans-serif;
   --f-mono:'Martian Mono',ui-monospace,'SFMono-Regular',Consolas,monospace;
   --r:18px;--rs:12px;
-  --ease:cubic-bezier(.22,1,.36,1);
+  --ease:cubic-bezier(0.23,1,0.32,1);--ease-out:var(--ease);--ease-drawer:cubic-bezier(0.32,0.72,0,1);
   color-scheme:dark;
 }
 :root[data-theme="light"]{
@@ -168,8 +168,8 @@ main{padding:8px 16px calc(112px + env(safe-area-inset-bottom));display:flex;fle
 .aico.lg svg{width:22px;height:22px}
 
 /* ─── Tarjetas ─── */
-.card{background:var(--s1);border:1px solid var(--line);border-radius:20px;padding:17px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.07);min-width:0;transition:border-color .2s}
-@media (hover:hover){.card:hover{border-color:var(--line2)}}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:20px;padding:17px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.07);min-width:0;transition:border-color .2s,transform .18s var(--ease)}
+@media (hover:hover) and (pointer:fine){.card:hover{border-color:var(--line2)}}
 .card-head{display:flex;align-items:center;gap:10px;min-width:0}
 .card-name{font:800 17px/1.2 var(--f-display);font-variation-settings:"wdth" 108;letter-spacing:-.015em;overflow-wrap:anywhere}
 .lv{font:600 12px var(--f-mono);color:var(--t2);white-space:nowrap;padding:4px 9px;border-radius:8px;background:var(--s2);border:1px solid var(--line)}
@@ -288,7 +288,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .radar .ring-bg{fill:rgba(110,145,255,.045)}
 .radar .grid{fill:none;stroke:rgba(165,192,255,.16);stroke-width:1}
 .radar .spoke{stroke:rgba(165,192,255,.14);stroke-width:1}
-.radar .now{fill:url(#radar-fill);stroke:url(#radar-stroke);stroke-width:2.6;stroke-linejoin:round;filter:url(#radar-glow);transition:opacity .3s}
+.radar .now{fill:url(#radar-fill);stroke:url(#radar-stroke);stroke-width:2.6;stroke-linejoin:round;filter:url(#radar-glow);transform-origin:220px 190px;animation:radar-in .45s var(--ease) both;transition:opacity .3s}
+@keyframes radar-in{from{opacity:0;transform:scale(0.92)}}
 .radar .prev{fill:rgba(255,255,255,.03);stroke:rgba(210,224,255,.45);stroke-width:1.4;stroke-dasharray:4 4;stroke-linejoin:round}
 .radar .lbl{fill:#F3F7FF;font:700 13px var(--f-body);letter-spacing:-.01em}
 .radar .lbl-sub{fill:rgba(155,205,255,.78);font:600 10.5px var(--f-mono)}
@@ -334,9 +335,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .templates button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow)}
 
 /* ─── Hojas modales ─── */
-.scrim{position:fixed;inset:0;z-index:50;background:var(--scrim);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center;animation:fade .2s var(--ease)}
+.scrim{position:fixed;inset:0;z-index:50;background:var(--scrim);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center;animation:fade .18s var(--ease)}
 .panel{width:100%;max-width:560px;max-height:92dvh;overflow-y:auto;background:var(--bg);border:1px solid var(--line2);box-shadow:var(--shadow-lg);border-radius:26px 26px 0 0;
-  padding:20px max(20px,env(safe-area-inset-left)) calc(24px + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-right));display:flex;flex-direction:column;gap:16px;animation:up .32s var(--ease)}
+  padding:20px max(20px,env(safe-area-inset-left)) calc(24px + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-right));display:flex;flex-direction:column;gap:16px;animation:up .28s var(--ease-drawer)}
 .panel::before{content:'';width:40px;height:4px;border-radius:99px;background:var(--line2);margin:-8px auto 0;display:block}
 @media (min-width:640px){.panel::before{display:none}}
 .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -345,7 +346,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .actions .btn{flex:1}
 @media (min-width:640px){.scrim{align-items:center}.panel{border-radius:22px}}
 @keyframes fade{from{opacity:0}}
-@keyframes up{from{transform:translateY(40px);opacity:.4}}
+@keyframes up{from{transform:translateY(28px);opacity:0}}
 .celebrate{text-align:center;align-items:center;padding-top:28px}
 .celebrate .big{font:900 96px/.85 var(--f-display);font-variation-settings:"wdth" 80;letter-spacing:-.04em;color:var(--accent)}
 
@@ -426,12 +427,12 @@ button.lane.me{background:color-mix(in srgb,var(--pc) 7%,transparent)}
 .toast.bad{background:var(--down);color:#fff}
 
 /* ─── v2: entrada de pestaña ─── */
-main.enter>*{animation:rise .42s var(--ease) both}
-main.enter>*:nth-child(2){animation-delay:.04s}
-main.enter>*:nth-child(3){animation-delay:.08s}
-main.enter>*:nth-child(4){animation-delay:.12s}
-main.enter>*:nth-child(n+5){animation-delay:.16s}
-@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+main.enter>*{animation:rise .26s var(--ease) both}
+main.enter>*:nth-child(2){animation-delay:.03s}
+main.enter>*:nth-child(3){animation-delay:.06s}
+main.enter>*:nth-child(4){animation-delay:.09s}
+main.enter>*:nth-child(n+5){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(8px) scale(0.985)}}
 
 /* ─── v3: acceso con las curvas del año ─── */
 .auth.split{max-width:1040px;justify-content:center;gap:28px}
@@ -498,3 +499,27 @@ body.sheet-open{overflow:hidden}
 .cat-chip.edit button{width:20px;height:20px;border:0;border-radius:50%;background:var(--s2);color:var(--t2);font:700 14px/1 var(--f-body);display:grid;place-items:center}
 .cat-add{display:flex;gap:8px;align-items:center}
 .cat-add input{flex:1}
+
+/* ─── v6: navegación Ámbitos → Misiones y animaciones pulidas ─── */
+.area-open{cursor:pointer;border-radius:12px;transition:opacity .18s var(--ease),transform .16s var(--ease)}
+.area-open .card-name{transition:color .18s var(--ease)}
+.area-open:active{transform:scale(.99)}
+.area-missions-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;border-radius:12px;border:1px solid var(--line);background:var(--s2);color:var(--t1);font:600 13.5px var(--f-body);transition:background-color .18s var(--ease),border-color .18s var(--ease),transform .14s var(--ease)}
+.area-missions-btn svg{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.area-missions-btn .arr{color:var(--t3);font:600 14px var(--f-mono);transition:transform .18s var(--ease),color .18s var(--ease)}
+.area-missions-btn:active{transform:scale(0.97)}
+.back-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:99px;border:1px solid var(--line);background:var(--s1);color:var(--t2);font:600 13px var(--f-body);transition:background-color .18s var(--ease),color .18s var(--ease),border-color .18s var(--ease),transform .14s var(--ease)}
+.back-btn:active{transform:scale(0.96)}
+button.board{transition:transform .18s var(--ease),border-color .2s}
+@media (hover:hover) and (pointer:fine){
+  button.board:hover,.card:has(.area-open:hover){transform:translateY(-2px);border-color:var(--line2)}
+  .area-open:hover .card-name{color:var(--accent)}
+  .area-missions-btn:hover{background:var(--s3);border-color:var(--line2);transform:translateY(-2px)}
+  .area-missions-btn:hover .arr{transform:translateX(3px);color:var(--t1)}
+  .back-btn:hover{background:var(--s2);border-color:var(--line2);color:var(--t1);transform:translateY(-2px)}
+  .btn:not(:disabled):hover,.link:hover,.kudo:hover,.templates button:hover{transform:translateY(-2px)}
+}
+@media (prefers-reduced-motion:reduce){
+  main.enter>*,.radar .now,.panel,.scrim,.pop,.cv-up,.cv-down{animation:none!important;transform:none!important}
+  button.board:hover,.card:has(.area-open:hover),.area-missions-btn:hover,.area-missions-btn:active,.area-missions-btn:hover .arr,.back-btn:hover,.back-btn:active,.btn:hover,.btn:active,.link:hover,.link:active,.kudo:hover,.kudo:active,.ach div:hover,.templates button:hover,.templates button:active{transform:none!important}
+}
