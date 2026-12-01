@@ -1,3 +1,22 @@
+project_id = "hbbohenhfndohjtkdsyf"
+
+[auth]
+site_url = "https://pgmai-png.github.io/3678/"
+additional_redirect_urls = ["http://localhost:8678"]
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+max_frequency = "1m0s"
+otp_length = 8
+
+[storage.vector]
+enabled = false
+
 # Solo lo necesario para desplegar la función. La sesión del usuario se comprueba también dentro.
 [functions.ia]
 verify_jwt = true

@@ -8,7 +8,8 @@
 
 // ─── Constantes ──────────────────────────────────────────────────────────────
 const CFG = window.APP_CONFIG || {};
-const DEMO = !(CFG.supabaseUrl && CFG.supabaseKey);
+// ?demo en la URL fuerza el modo demo aunque haya backend configurado (para enseñar la app o probarla)
+const DEMO = !(CFG.supabaseUrl && CFG.supabaseKey) || new URLSearchParams(location.search).has('demo');
 const DAY_CAP = 250;
 const PALETTE = ['#3A47F5', '#EF5B3B', '#12A17C', '#D99A0B', '#8B5CF6', '#E0457B', '#0E9AB0', '#6F9A1A'];
 const RANKS = ['Novato', 'Aprendiz', 'Constante', 'Disciplinado', 'Veterano', 'Experto', 'Maestro', 'Leyenda', 'Compuesto'];
@@ -1430,7 +1431,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && ui.tab === 'li
 
 // Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
 const params = new URLSearchParams(location.search);
-if (params.get('liga')) { sessionStorage.setItem('p3678_join', params.get('liga').toUpperCase().slice(0, 8)); history.replaceState(null, '', location.pathname); }
+if (params.get('liga')) { sessionStorage.setItem('p3678_join', params.get('liga').toUpperCase().slice(0, 8)); history.replaceState(null, '', location.pathname + (DEMO && params.has('demo') ? '?demo' : '')); }
 if (!DEMO && location.hash.includes('access_token')) {
   const type = api.adoptRecovery(location.hash);
   history.replaceState(null, '', location.pathname);
