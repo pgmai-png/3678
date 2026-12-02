@@ -11,6 +11,7 @@ const CFG = window.APP_CONFIG || {};
 // ?demo en la URL fuerza el modo demo aunque haya backend configurado (para enseñar la app o probarla)
 const DEMO = !(CFG.supabaseUrl && CFG.supabaseKey) || new URLSearchParams(location.search).has('demo');
 const DAY_CAP = 250;
+const DAY_GOAL = 50;
 const PALETTE = ['#3A47F5', '#EF5B3B', '#12A17C', '#D99A0B', '#8B5CF6', '#E0457B', '#0E9AB0', '#6F9A1A'];
 const RANKS = ['Novato', 'Aprendiz', 'Constante', 'Disciplinado', 'Veterano', 'Experto', 'Maestro', 'Leyenda', 'Compuesto'];
 const P = {
@@ -385,16 +386,10 @@ function demoApi() {
         analysis: D.analyses[D.analyses.length - 1] || null, leagues: D.leagues, goals: (D.goals || []).map(x => ({ from_day: x.d, goal: x.g }))
       };
     },
-    async createProfile(name) { await wait(); D.profile = { id: ME, username: name.trim(), color: 0, day_goal: 40, created_at: new Date().toISOString() }; D.goals = [{ d: dk(), g: 40 }]; save(); return D.profile; },
-    async updateProfile(name, c, goal) {
+    async createProfile(name) { await wait(); D.profile = { id: ME, username: name.trim(), color: 0, day_goal: DAY_GOAL, created_at: new Date().toISOString() }; D.goals = [{ d: dk(), g: DAY_GOAL }]; save(); return D.profile; },
+    async updateProfile(name, c) {
       await wait();
-      const old = D.profile.day_goal;
-      Object.assign(D.profile, { username: name.trim(), color: c, day_goal: goal });
-      if (goal !== old) {
-        // Igual que el servidor: antes del primer XP cambia desde el primer día; después, desde mañana
-        if (!D.entries.length) D.goals = [{ d: dk(new Date(D.profile.created_at)), g: goal }];
-        else { const d = addDays(today(), 1); D.goals = (D.goals || []).filter(x => x.d !== d).concat({ d, g: goal }); }
-      }
+      Object.assign(D.profile, { username: name.trim(), color: c, day_goal: DAY_GOAL });
       save(); return D.profile;
     },
     async saveArea(a) {
@@ -470,6 +465,16 @@ function demoApi() {
           { title: `Bloque de 30 minutos de ${n}`, xp: 15, days: 127, why: 'Modo demo: media hora diaria suma más que un atracón el domingo.' },
           { title: `Revisar la semana de ${n}`, xp: 10, days: 64, why: 'Modo demo: el domingo ajustas lo que no ha funcionado.' }
         ] };
+      }
+      if (action === 'mision') {
+        const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
+        const kind = ['diaria', 'semanal', 'reto'].includes(payload.kind) ? payload.kind : 'semanal';
+        const title = String(payload.title || '').trim();
+        if (title.length < 2) fail('texto_corto');
+        const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
+        const xp = clamp(Math.round(lo + (hi - lo) * clamp(title.length / 45, 0.25, 0.85)), lo, hi);
+        const m = addMission(a.id, kind, title, '', xp, 'ia', payload.category || '', !!payload.pledge);
+        save(); return { mission: m, xp: m.xp, motivo: 'Modo demo: XP estimada según el plazo.' };
       }
       if (action === 'misiones') {
         const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
@@ -667,7 +672,7 @@ const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
 const mySeries = () => {
   const t = dk(), pen = {};
   for (const m of S.missions) if (m.pledge && m.status === 'activa' && m.expires_on < t) pen[m.expires_on] = (pen[m.expires_on] || 0) + 1;
-  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, goalFn(S.goals, S.me ? S.me.day_goal : 40), t, pen);
+  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, DAY_GOAL, t, pen);
 };
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
@@ -1550,20 +1555,18 @@ function viewAjustes() {
   out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('perfil') }, '← Perfil'));
   out.push(h('h1', { class: 'page-title' }, 'Ajustes'));
 
-  // Perfil, color, aspecto y meta diaria
+  // Perfil, color y aspecto
   const nm = h('input', { type: 'text', id: 'set-name', maxlength: 20, value: S.me.username });
-  let col = S.me.color, goal = S.me.day_goal;
-  const gv = h('span', { class: 'num' }, goal + ' XP');
-  const gr = h('input', { type: 'range', id: 'set-goal', min: 10, max: 200, step: 5, value: goal, oninput: e => { goal = Number(e.target.value); gv.textContent = goal + ' XP'; } });
+  let col = S.me.color;
   const sw = h('div', { class: 'pick', role: 'group', 'aria-label': 'Tu color' }, PALETTE.map((c, i) => h('button', { type: 'button', class: 'sw', vars: { '--c': c }, 'aria-label': 'Color ' + (i + 1), 'aria-pressed': i === col ? 'true' : 'false', onclick: e => { col = i; sw.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === i ? 'true' : 'false')); e.preventDefault(); } })));
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tema de la app' },
     [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, lbl]) =>
       h('button', { type: 'button', 'aria-pressed': ui.theme === k ? 'true' : 'false', onclick: () => { applyTheme(k); render(); } }, lbl)));
-  out.push(h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, goal); toast('Guardado'); }).catch(() => {}); } },
+  out.push(h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, DAY_GOAL); toast('Guardado'); }).catch(() => {}); } },
     field('Nombre en la liga', nm, 'set-name'),
     h('div', null, h('span', { class: 'label' }, 'Color'), sw),
     h('div', null, h('span', { class: 'label' }, 'Aspecto'), themeSeg),
-    h('div', null, h('label', { for: 'set-goal' }, 'Meta diaria para sumar el 1%: ', gv), gr, h('p', { class: 'small faint', style: 'margin-top:6px' }, (S.goals.some(g => String(g.from_day || g.d) > dk()) ? 'Cambio guardado: cuenta desde mañana. ' : 'Los cambios cuentan desde mañana: tu historial no se reescribe. ') + 'Ponlo exigente pero alcanzable: 40 XP son unos 60-90 minutos de esfuerzo real.')),
+    h('div', { class: 'notice info' }, h('b', null, 'Estándar diario fijo: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Todo el mundo necesita ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) para sumar +1% y competir en igualdad.')),
     btn('Guardar', null, { type: 'submit', busy: ui.busy.set })));
 
   out.push(reminderCard());
@@ -1747,16 +1750,13 @@ function viewOnboarding() {
         btn('Continuar', null, { type: 'submit', cls: 'block', busy: ui.busy.ob })),
       DEMO ? h('div', { class: 'notice info' }, 'Estás en modo demo: todo se guarda en este navegador. ', h('button', { type: 'button', class: 'link', onclick: async () => { api.seed('Alex'); await loadAll(); render(); window.scrollTo(0, 0); } }, 'Cargar un ejemplo con 4 semanas de datos')) : null)];
   }
-  const gv = h('span', { class: 'num' }, ui.obGoal + ' XP');
   return [h('div', { class: 'auth', style: 'justify-content:flex-start' },
     h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Cada una trae un hábito diario de ejemplo; podrás cambiarlo todo.')),
     h('div', { class: 'templates', role: 'group', 'aria-label': 'Habilidades' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
-    h('div', null, h('label', { for: 'ob-goal' }, 'Meta diaria para sumar el 1%: ', gv),
-      h('input', { type: 'range', id: 'ob-goal', min: 10, max: 200, step: 5, value: ui.obGoal, oninput: e => { ui.obGoal = Number(e.target.value); gv.textContent = ui.obGoal + ' XP'; } }),
-      h('p', { class: 'small faint', style: 'margin-top:6px' }, '40 XP equivalen a unos 60-90 minutos de esfuerzo real repartido en el día.')),
+    h('div', { class: 'notice info' }, h('b', null, 'Meta diaria: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Fija para todos: llega a ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) y tu progreso sube +1%.')),
     btn('Empezar', () => act('ob2', async () => {
       if (!ui.obPick.length) throw new AppError('Elige al menos una habilidad.');
-      await api.updateProfile(S.me.username, S.me.color, ui.obGoal);
+      await api.updateProfile(S.me.username, S.me.color, DAY_GOAL);
       let pos = 0;
       for (const i of [...ui.obPick].sort((a, b) => a - b)) {
         const t = TEMPLATES[i];
@@ -1872,18 +1872,33 @@ function sheetMission(sh) {
   const catSel = cats.length ? h('select', { id: 'ms-cat', onchange: e => { st.category = e.target.value; } },
     h('option', { value: '', selected: !st.category ? 'selected' : null }, 'General (sin categoría)'),
     cats.map(c => h('option', { value: c, selected: st.category === c ? 'selected' : null }, c))) : null;
-  const xp = { diaria: 10, semanal: 30, reto: 60 };
   const pledgeToggle = h('button', { type: 'button', class: 'pledge-toggle' + (st.pledge ? ' on' : ''), 'aria-pressed': st.pledge ? 'true' : 'false', onclick: () => { st.pledge = !st.pledge; renderSheet(); } },
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { style: 'font-weight:700;font-size:14px' }, 'Compromiso (innegociable)'),
       h('div', { class: 'small faint', style: 'margin-top:2px' }, st.pledge ? 'No se puede descartar. Si caduca sin cumplirse, te baja el progreso −1%.' : 'Opcional: si lo activas y no lo cumples a tiempo, tu progreso baja −1%.')),
     h('span', { class: 'pledge-switch', 'aria-hidden': 'true' }));
+  const submitMission = () => {
+    const clean = st.title.trim();
+    if (clean.length < 2) return toast('Escribe la misión');
+    sheetRun('ms', async () => {
+      try {
+        return await api.ia('mision', { area_id: st.area, kind: st.kind, title: clean, category: st.category, pledge: st.pledge });
+      } catch (e) {
+        if (e instanceof AppError && /IA|límite|saturada|configurada/i.test(e.message)) {
+          const m = await api.createMission(st.area, st.kind, clean, st.category, st.pledge);
+          return { mission: m, xp: m.xp };
+        }
+        throw e;
+      }
+    }, { ok: r => (st.pledge ? 'Compromiso sellado' : 'Misión creada') + ' · +' + (r && r.xp ? r.xp : 0) + ' XP' });
+  };
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
-      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l + ' · ' + xp[k] + ' XP')))),
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
+        h('p', { class: 'small faint', style: 'margin-top:6px' }, 'La IA asigna la XP justa según la dificultad real (diaria 5-20 · semanal 20-50 · reto 50-100).')),
       pledgeToggle),
-    btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', () => { if (!st.title.trim()) return toast('Escribe la misión'); sheetRun('ms', () => api.createMission(st.area, st.kind, st.title.trim(), st.category, st.pledge), { ok: st.pledge ? 'Compromiso sellado' : null }); }, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms })];
+    btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', submitMission, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms, ico: 'chispa' })];
 }
 
 
@@ -1914,15 +1929,14 @@ function sheetRival(sh) {
 }
 
 function sheetHow() {
-  const g = mySeries().todayGoal;
   const item = (t, d) => h('div', { class: 'fb' }, h('b', null, t), h('span', { class: 'muted' }, d));
   return [head('Cómo funciona'),
     h('p', { class: 'formula', style: 'margin:0' }, '1,01', h('sup', null, '365'), ' = 37,78  →  +3678%', h('br'), '0,99', h('sup', null, '365'), ' = 0,03  →  −97%'),
-    item('Tu índice', `Cada día que llegas a tu mínimo (${g} XP) se multiplica por 1,01. Cada día que no, por 0,99. Un año entero al 1% son +3678%.`),
+    item('Tu progreso', `Cada día que llegas al estándar fijo (${DAY_GOAL} XP) se multiplica por 1,01. Cada día que no, por 0,99. Un año entero al 1% son +3678%.`),
     item('El día', 'Se cierra a medianoche, hora de Madrid. Lo que marques después cuenta para el día siguiente.'),
-    item('Comodines', 'Empiezas con uno y ganas otro cada 7 días seguidos (máximo 2). Si fallas un día y tienes comodín, se gasta solo: el índice no baja y no pierdes la racha.'),
-    item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por habilidad; sin IA, hasta 30 según el tiempo. Misiones de 5 a 100. Tope de 250 XP al día para que la liga sea justa.'),
-    item('Mínimo diario', 'Si lo cambias, cuenta desde mañana. Tu historial no se reescribe.'),
+    item('Comodines', 'Empiezas con uno y ganas otro cada 7 días seguidos (máximo 2). Si fallas un día y tienes comodín, se gasta solo: el progreso no baja y no pierdes la racha.'),
+    item('Compromisos', 'Misiones innegociables que eliges sellar tú. No se pueden descartar y, si caducan sin cumplirse, bajan tu progreso −1% (ni los comodines las salvan).'),
+    item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por habilidad; a mano, hasta 30 según el tiempo. La IA puntúa cada misión (5 a 100) según su dificultad real. Tope de 250 XP al día.'),
     item('Liga', 'Gana quien más XP suma en el mes. El día 1, quien quedó último gira la ruleta del castigo.'),
     btn('Entendido', closeSheet, { cls: 'block' })];
 }

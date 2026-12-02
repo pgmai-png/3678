@@ -263,6 +263,36 @@ async function misiones(db: Db, uid: string, areaId: string, category = "") {
   return { missions: added };
 }
 
+// Puntúa una misión creada por el usuario y la guarda con su XP justa según esfuerzo real
+async function mision(db: Db, uid: string, areaId: string, kind: string, title: string, category = "", pledge = false) {
+  if (!["diaria", "semanal", "reto"].includes(kind)) throw new HttpError(400, "tipo_invalido");
+  const cleanTitle = cut(title, 120).trim();
+  if (cleanTitle.length < 2) throw new HttpError(400, "texto_corto");
+  const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
+  if (!area) throw new HttpError(400, "ambito_invalido");
+  const bounds: Record<string, [number, number]> = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] };
+  const [lo, hi] = bounds[kind];
+  const cat = cut(category, 30).trim();
+  const prompt =
+    `Eres el motor de puntuación de 3678%. Hoy es ${madridToday()}. El mínimo diario para sumar +1% es 50 XP (~1 hora de esfuerzo real).\n` +
+    `HABILIDAD: ${JSON.stringify({ nombre: area.name, objetivo: area.goal, contexto: area.context })}\n` +
+    (cat ? `CATEGORÍA: ${JSON.stringify(cat)}\n` : "") +
+    `MISIÓN (${kind}, rango permitido ${lo}-${hi} XP): ${JSON.stringify(cleanTitle)}\n\n` +
+    `Asigna un valor entero de XP entre ${lo} y ${hi} según el esfuerzo y tiempo reales que requiere cumplirla. ` +
+    `No infles misiones triviales (si es algo mínimo, da ${lo}). ` +
+    STYLE + '\nEsquema: {"xp":0,"motivo":""}';
+  const out = await askAI(prompt);
+  const xp = clamp(Math.round(Number(out.xp) || lo), lo, hi);
+  const { data, error } = await db.rpc("ia_add_mission", {
+    p_uid: uid, p_area: areaId, p_kind: kind, p_title: cleanTitle, p_detail: "", p_xp: xp, p_category: cat, p_pledge: !!pledge,
+  });
+  if (error) {
+    if (String(error.message).includes("demasiadas_misiones")) throw new HttpError(409, "demasiadas_misiones");
+    throw new HttpError(500, "bd_error");
+  }
+  return { mission: data, xp: data.xp, motivo: cut(out.motivo, 200) };
+}
+
 // Sugerencias de hábitos: no se guardan; el cliente crea los que la persona elija
 async function habitos(db: Db, uid: string, areaId: string) {
   const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
@@ -354,9 +384,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? "");
-    if (!["registro", "misiones", "informe", "habitos"].includes(action)) throw new HttpError(400, "accion");
+    if (!["registro", "misiones", "mision", "informe", "habitos"].includes(action)) throw new HttpError(400, "accion");
     if (action === "registro" && cut(body.text, 600).trim().length < 3) throw new HttpError(400, "texto_corto");
-    if ((action === "misiones" || action === "habitos") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
+    if (action === "mision" && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
+    if ((action === "misiones" || action === "mision" || action === "habitos") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
     const { data: ok, error } = await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS });
     if (error) throw new HttpError(500, "bd_error");
@@ -364,6 +395,7 @@ Deno.serve(async (req) => {
 
     if (action === "registro") return json(await registro(admin, user.id, String(body.text ?? "")));
     if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? "")));
+    if (action === "mision") return json(await mision(admin, user.id, String(body.area_id ?? ""), String(body.kind ?? "semanal"), String(body.title ?? ""), String(body.category ?? ""), !!body.pledge));
     if (action === "habitos") return json(await habitos(admin, user.id, String(body.area_id ?? "")));
     return json(await informe(admin, user.id));
   } catch (e) {
