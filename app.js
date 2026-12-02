@@ -185,6 +185,8 @@ function friendly(raw, status) {
   if (/Email not confirmed/i.test(m)) return 'Confirma tu email con el enlace que te hemos enviado.';
   if (/rate limit|too many/i.test(m) || status === 429) return 'Demasiados intentos seguidos. Espera un poco.';
   if (/invalid.*email|Unable to validate email/i.test(m)) return 'Ese email no parece válido.';
+  if (/profiles_id_fkey/i.test(m)) return ERR.sesion;
+  if (/profiles_username_check/i.test(m)) return 'El nombre debe tener entre 2 y 20 caracteres (solo letras, números, espacios, puntos o guiones).';
   if (/check constraint|violates/i.test(m)) return 'Algún dato no es válido. Revisa los campos.';
   return 'Algo ha fallado (' + (m.slice(0, 80) || status) + '). Inténtalo de nuevo.';
 }
@@ -216,7 +218,9 @@ function remoteApi() {
     }
     if (!r.ok) {
       const msg = data && (data.error_description || data.msg || data.message || (data.error && data.error.message) || data.error);
-      throw new AppError(friendly(typeof msg === 'string' ? msg : JSON.stringify(data), r.status));
+      const raw = typeof msg === 'string' ? msg : JSON.stringify(data);
+      if (/profiles_id_fkey/i.test(raw)) { save(null); onSessionLost(); throw new AppError(ERR.sesion); }
+      throw new AppError(friendly(raw, r.status));
     }
     return data;
   }
