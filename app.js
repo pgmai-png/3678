@@ -1895,7 +1895,7 @@ function sheetMission(sh) {
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
-      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Hoy'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Diaria'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
         h('p', { class: 'small faint', style: 'margin-top:6px' }, 'La IA asigna la XP justa según la dificultad real (diaria 5-20 · semanal 20-50 · reto 50-100).')),
       pledgeToggle),
     btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', submitMission, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms, ico: 'chispa' })];
