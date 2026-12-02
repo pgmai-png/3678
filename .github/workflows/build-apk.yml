@@ -1,0 +1,59 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Prepare icons and signing keystore
+        run: |
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/res/mipmap-xxhdpi
+          cp icon-512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp icon-192.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          keytool -genkeypair -v \
+            -keystore android/app/release.keystore \
+            -alias p3678 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass p3678keystore -keypass p3678keystore \
+            -dname "CN=3678, OU=App, O=3678, L=Madrid, ST=Madrid, C=ES"
+
+      - name: Build release APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk 3678.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3678-apk
+          path: 3678.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete android-latest --yes 2>/dev/null || true
+          gh release create android-latest 3678.apk \
+            --title "3678% para Android (APK)" \
+            --notes "APK oficial de 3678% para Android. Conectada al mismo servidor y ligas que la versión web / iPhone."
