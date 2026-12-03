@@ -1819,7 +1819,7 @@ function viewAjustes() {
   out.push(reminderCard());
 
   // Instalar
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+  const ios = isIOS() && !isStandalone();
   if (ui.installEvt || ios) out.push(h('section', { class: 'card' }, h('div', { class: 'card-name' }, 'Instalar en el móvil'),
     ios ? h('p', { class: 'small muted' }, 'En Safari, pulsa Compartir y después «Añadir a pantalla de inicio».')
       : btn('Instalar 3678%', async () => { ui.installEvt.prompt(); await ui.installEvt.userChoice.catch(() => {}); ui.installEvt = null; render(); }, { cls: 'ghost', ico: 'compartir' })));
@@ -1854,24 +1854,41 @@ function viewAjustes() {
 
 // ─── Recordatorio diario ─────────────────────────────────────────────────────
 const b64u = str => { const p = '='.repeat((4 - str.length % 4) % 4); const raw = atob((str + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, c => c.charCodeAt(0)); };
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isStandalone = () => !!navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const nativeApp = () => (window.AndroidApp && typeof window.AndroidApp.isNativeApp === 'function' && window.AndroidApp.isNativeApp()) ? window.AndroidApp : null;
+const askNotifPerm = () => new Promise(res => {
+  try {
+    const p = Notification.requestPermission(r => res(r));
+    if (p && typeof p.then === 'function') p.then(res, () => res('denied'));
+  } catch { res('denied'); }
+});
 function reminderCard() {
-  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  const iosBrowser = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
+  const apk = nativeApp();
+  const supported = !!apk || ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+  const iosBrowser = !apk && isIOS() && !isStandalone();
   const on = !!S.me.remind;
   const hour = S.me.remind_hour || 21;
-  const sel = h('select', { id: 'rm-hour', onchange: e => { const v = Number(e.target.value); if (on) act('rm', () => api.setReminder(true, v), { ok: 'Te avisaré a las ' + v + ':00' }).catch(() => {}); else { S.me.remind_hour = v; } } },
+  const sel = h('select', { id: 'rm-hour', onchange: e => {
+    const v = Number(e.target.value);
+    if (on) act('rm', async () => { if (apk) apk.scheduleDailyReminder(v); await api.setReminder(true, v); }, { ok: 'Te avisaré a las ' + v + ':00' }).catch(() => {});
+    else { S.me.remind_hour = v; }
+  } },
     Array.from({ length: 18 }, (_, i) => i + 6).map(v => h('option', { value: v, selected: v === hour ? 'selected' : null }, String(v).padStart(2, '0') + ':00')));
   let body;
   if (DEMO) body = h('p', { class: 'small muted' }, 'En la demo no hay notificaciones: necesitan la app conectada.');
-  else if (iosBrowser) body = h('p', { class: 'small muted' }, 'En iPhone primero instala la app: en Safari, Compartir → «Añadir a pantalla de inicio». Ábrela desde el icono y activa aquí el aviso.');
+  else if (iosBrowser) body = h('p', { class: 'small muted' }, 'En iPhone primero instala la app: en Safari, pulsa Compartir → «Añadir a pantalla de inicio». Ábrela desde el icono y activa aquí el aviso.');
   else if (!supported) body = h('p', { class: 'small muted' }, 'Este navegador no admite notificaciones.');
-  else if (Notification.permission === 'denied') body = h('p', { class: 'small muted' }, 'Has bloqueado las notificaciones de esta web. Actívalas en los ajustes del navegador y vuelve aquí.');
+  else if (!apk && Notification.permission === 'denied') body = h('p', { class: 'small muted' }, 'Has bloqueado las notificaciones de esta web. Actívalas en los ajustes del navegador y vuelve aquí.');
   else body = [
     h('div', { class: 'two' }, field('Hora del aviso', sel, 'rm-hour'),
       h('div', { class: 'field' }, h('span', { class: 'label' }, 'Estado'), h('span', { class: 'chip ' + (on ? 'good' : ''), style: 'min-height:46px;justify-content:center' }, on ? 'Activado' : 'Desactivado'))),
     h('div', { class: 'actions' }, on
-      ? [btn('Enviar prueba', () => act('rmt', () => api.pushTest(), { reload: false, ok: r => r.sent ? 'Enviada. Debería llegarte en unos segundos.' : 'No se ha podido entregar.' }).catch(() => {}), { cls: 'ghost sm', busy: ui.busy.rmt }),
-         btn('Desactivar', () => act('rm', () => api.setReminder(false, hour), { ok: 'Recordatorio desactivado' }).catch(() => {}), { cls: 'line sm', busy: ui.busy.rm })]
+      ? [btn('Enviar prueba', () => act('rmt', async () => {
+          if (apk) { const ok = apk.showTestNotification(); return { sent: ok, nativeAsk: !ok }; }
+          return api.pushTest();
+        }, { reload: false, ok: r => r.nativeAsk ? 'Acepta el permiso de notificaciones en tu móvil y vuelve a probar.' : r.sent ? 'Enviada. Debería llegarte en unos segundos.' : 'No se ha podido entregar.' }).catch(() => {}), { cls: 'ghost sm', busy: ui.busy.rmt }),
+         btn('Desactivar', () => act('rm', async () => { if (apk) apk.cancelDailyReminder(); return api.setReminder(false, hour); }, { ok: 'Recordatorio desactivado' }).catch(() => {}), { cls: 'line sm', busy: ui.busy.rm })]
       : btn('Activar recordatorio', () => enableReminder(Number(sel.value)), { ico: 'reloj', busy: ui.busy.rm }))];
   return h('section', { class: 'card' },
     h('div', { class: 'card-name' }, 'Recordatorio diario'),
@@ -1879,11 +1896,19 @@ function reminderCard() {
     body);
 }
 function enableReminder(hour) {
+  const apk = nativeApp();
+  if (apk) {
+    return act('rm', async () => {
+      apk.scheduleDailyReminder(hour);
+      await api.setReminder(true, hour);
+    }, { ok: apk.hasNotificationPermission() ? 'Listo: te avisaré a las ' + hour + ':00' : 'Acepta el permiso en tu móvil para recibir el aviso a las ' + hour + ':00' }).catch(() => {});
+  }
+  // En iPhone/Safari el permiso debe pedirse síncronamente dentro del click antes de cualquier await
+  const permP = askNotifPerm();
   return act('rm', async () => {
-    // El permiso se pide dentro del toque, antes de cualquier espera
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') throw new AppError('Sin permiso para notificaciones. Puedes darlo en los ajustes del navegador.');
-    const reg = await navigator.serviceWorker.register('sw.js');
+    const perm = await permP;
+    if (perm !== 'granted') throw new AppError('Sin permiso para notificaciones. Puedes darlo en los ajustes del navegador o de iOS.');
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
     await navigator.serviceWorker.ready;
     const { key } = await api.pushKey();
     let sub = await reg.pushManager.getSubscription();
@@ -1892,6 +1917,23 @@ function enableReminder(hour) {
     await api.savePush(j.endpoint, j.keys.p256dh, j.keys.auth);
     await api.setReminder(true, hour);
   }, { ok: 'Listo: te avisaré a las ' + hour + ':00 si no has llegado al mínimo' }).catch(() => {});
+}
+async function syncPushSub() {
+  if (DEMO || !S.me || !S.me.remind) return;
+  const apk = nativeApp();
+  if (apk) { if (apk.hasNotificationPermission()) apk.scheduleDailyReminder(S.me.remind_hour || 21); return; }
+  if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await api.pushKey();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    }
+    const j = sub.toJSON();
+    if (j && j.endpoint && j.keys) await api.savePush(j.endpoint, j.keys.p256dh, j.keys.auth);
+  } catch { /* reintentará en el próximo arranque */ }
 }
 
 // ─── Curvas del año (pantalla de acceso) ─────────────────────────────────────
@@ -2749,6 +2791,7 @@ async function boot() {
   if (S.leagueId && !cached) quiet(loadLeague().then(render));
   render();
   hideSplash();
+  syncPushSub();
   const pending = sessionStorage.getItem('p3678_join');
   if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
 }
