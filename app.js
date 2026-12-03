@@ -51,7 +51,7 @@ const P = {
   reloj: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   ajustes: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'
 };
-const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Reto' };
+const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Mensual' };
 const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
 const TEMPLATES = [
   { name: 'Estudios', icon: 'libro', color: 0, habits: [['Estudiar 1 hora', 20]], kw: ['estudi', 'clase', 'examen', 'apuntes', 'mates', 'temario', 'curso', 'ejercicios', 'repas'] },
@@ -143,6 +143,8 @@ const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const onDay = (mask, k) => ((mask == null ? 127 : mask) & (1 << (isoDow(k) - 1))) !== 0;
 const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
+const endOfWeek = (k = dk()) => addDays(k, 7 - isoDow(k));
+const endOfMonth = (k = dk()) => { const [y, m] = k.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return `${y}-${String(m).padStart(2, '0')}-${String(last).padStart(2, '0')}`; };
 const daysLabel = mask => {
   if (mask == null || mask === 127) return 'Cada día';
   if (mask === 31) return 'Entre semana';
@@ -350,8 +352,10 @@ function demoApi() {
   function addMission(area, kind, title, detail, xp, source, category = '', pledge = false) {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
-    const target_days = kind === 'reto' ? 30 : 1;
-    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, target_days, progress_days: [], status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
+    const t = today();
+    const expires_on = kind === 'diaria' ? t : kind === 'semanal' ? endOfWeek(t) : endOfMonth(t);
+    const target_days = kind === 'reto' ? diffDays(t, expires_on) + 1 : 1;
+    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, target_days, progress_days: [], status: 'activa', expires_on, done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
     return m;
   }
@@ -1216,7 +1220,7 @@ function viewMisiones() {
       h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
       h('div', null,
         h('h1', { class: 'page-title' }, 'Misiones'),
-        h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales en 7 días y los retos en 30.')));
+        h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales el domingo y los retos al final del mes.')));
     out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por habilidad' },
       h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
       S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
@@ -1240,7 +1244,7 @@ function viewMisiones() {
     any = true;
     out.push(h('section', { class: 'sec' }, secHead('Compromisos', h('span', { class: 'mono-label down' }, pledges.length + ' · −1% si falla')), h('div', { class: 'list' }, pledges.map(missionRow))));
   }
-  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Retos']];
+  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Este mes']];
   for (const [kind, title] of groups) {
     const list = normal.filter(m => m.kind === kind);
     if (!list.length) continue;
@@ -1262,7 +1266,7 @@ function viewMisiones() {
   if (filteredArea) {
     const areaHabits = S.habits.filter(hb => hb.area_id === filteredArea.id);
     out.push(h('section', { class: 'sec' },
-      secHead('Hábitos de esta habilidad', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
+      secHead('Hábitos', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
       h('div', { class: 'card' },
         areaHabits.length
           ? h('div', { class: 'habit-list' }, areaHabits.map(hb => {
@@ -1838,7 +1842,7 @@ function viewOnboarding() {
       DEMO ? h('div', { class: 'notice info' }, 'Estás en modo demo: todo se guarda en este navegador. ', h('button', { type: 'button', class: 'link', onclick: async () => { api.seed('Alex'); await loadAll(); render(); window.scrollTo(0, 0); } }, 'Cargar un ejemplo con 4 semanas de datos')) : null)];
   }
   return [h('div', { class: 'auth', style: 'justify-content:flex-start' },
-    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Cada una trae un hábito diario de ejemplo; podrás cambiarlo todo.')),
+    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Luego podrás añadir tus propios hábitos y misiones.')),
     h('div', { class: 'templates', role: 'group', 'aria-label': 'Habilidades' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
     h('div', { class: 'notice info' }, h('b', null, 'Meta diaria: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Fija para todos: llega a ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) y tu progreso sube +1%.')),
     btn('Empezar', () => act('ob2', async () => {
@@ -1847,8 +1851,7 @@ function viewOnboarding() {
       let pos = 0;
       for (const i of [...ui.obPick].sort((a, b) => a - b)) {
         const t = TEMPLATES[i];
-        const a = await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
-        for (const [title, xp] of t.habits) await api.saveHabit({ area_id: a.id, title, xp });
+        await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
       }
     }).catch(() => {}), { cls: 'block', busy: ui.busy.ob2, disabled: !ui.obPick.length }))];
 }
@@ -1988,8 +1991,8 @@ function sheetMission(sh) {
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
-      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Diaria'], ['semanal', '7 días'], ['reto', '30 días']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
-        h('p', { class: 'small faint', style: 'margin-top:6px' }, 'La IA asigna la XP justa según la dificultad real (diaria 5-20 · semanal 20-50 · reto 50-100).')),
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Diaria'], ['semanal', 'Semanal'], ['reto', 'Mensual']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
+        h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Semanales hasta el domingo · Mensuales hasta fin de mes. La IA asigna la XP justa (diaria 5-20 · semanal 20-50 · mensual 50-100).')),
       pledgeToggle),
     btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', submitMission, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms, ico: 'chispa' })];
 }
