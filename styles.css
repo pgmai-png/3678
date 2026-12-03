@@ -429,7 +429,8 @@ button.lane.me{background:color-mix(in srgb,var(--pc) 7%,transparent)}
 .toast.has-action{pointer-events:auto}
 .toast button{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:inherit;font:700 13px var(--f-body);padding:6px 4px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .toast button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.toast.bad{background:var(--down);color:#fff}
+.toast.bad{background:var(--down);color:#2A0507}
+:root[data-theme="light"] .toast.bad{color:#fff}
 
 /* ─── v2: entrada de pestaña ─── */
 main.enter>*{animation:rise .26s var(--ease) both}
