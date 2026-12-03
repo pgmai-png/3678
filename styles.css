@@ -572,3 +572,10 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 .pledge-toggle.on .pledge-switch{background:var(--down)}
 .pledge-toggle.on .pledge-switch::after{transform:translateX(16px)}
 .btn.danger-solid{background:linear-gradient(180deg,color-mix(in srgb,var(--down) 90%,#ff9a9d),var(--down));color:#fff;box-shadow:0 6px 16px -6px color-mix(in srgb,var(--down) 65%,transparent)}
+
+/* ─── v10: Retos 30 días y hábitos flexibles ─── */
+.reto-prog{display:flex;align-items:center;gap:10px;margin-top:6px}
+.reto-prog .bar{flex:1;height:6px}
+.reto-prog>span{font:600 11px var(--f-mono);color:var(--t2);white-space:nowrap}
+.week-pill{font:600 11px var(--f-mono);padding:2px 7px;border-radius:99px;background:var(--s2);border:1px solid var(--line);color:var(--t2)}
+.week-pill.met{background:var(--up-soft);border-color:color-mix(in srgb,var(--up) 28%,transparent);color:var(--up)}

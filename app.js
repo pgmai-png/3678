@@ -142,6 +142,7 @@ const isoDow = k => new Date(k + 'T12:00:00Z').getUTCDay() || 7; // 1 = lunes �
 const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const onDay = (mask, k) => ((mask == null ? 127 : mask) & (1 << (isoDow(k) - 1))) !== 0;
+const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
 const daysLabel = mask => {
   if (mask == null || mask === 127) return 'Cada día';
   if (mask === 31) return 'Entre semana';
@@ -150,6 +151,7 @@ const daysLabel = mask => {
   if (on.length === 1) { const w = DOW_LONG[on[0]]; return 'Los ' + (w.endsWith('s') ? w : w + 's'); }
   return on.map(i => DOW[i]).join(' ');
 };
+const habitLabel = hb => hb.weekly_target ? `${hb.weekly_target}× semana` : daysLabel(hb.days);
 // Mínimo diario vigente cada día: el historial de cambios manda, no el valor actual
 function goalFn(changes, fallback) {
   const list = (changes || []).map(c => ({ d: String(c.d || c.from_day), g: Number(c.g || c.goal) })).sort((a, b) => a.d.localeCompare(b.d));
@@ -288,7 +290,7 @@ function remoteApi() {
     },
     deleteArea: id => rest('/areas?id=eq.' + id, { method: 'DELETE' }),
     async saveHabit(x) {
-      const row = { area_id: x.area_id, title: x.title, xp: x.xp, days: x.days || 127 };
+      const row = { area_id: x.area_id, title: x.title, xp: x.xp, days: x.days || 127, weekly_target: x.weekly_target || null };
       if (x.id) return one(await rest('/habits?id=eq.' + x.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
       return one(await rest('/habits', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
     },
@@ -298,6 +300,7 @@ function remoteApi() {
     deleteEntry: id => rpc('delete_entry', { p_id: id }),
     createMission: (area, kind, title, category = '', pledge = false) => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title, p_category: category || '', p_pledge: !!pledge }),
     completeMission: id => rpc('complete_mission', { p_id: id }),
+    uncompleteMission: id => rpc('uncomplete_mission', { p_id: id }),
     discardMission: id => rpc('discard_mission', { p_id: id }),
     ia: (action, payload) => call('/functions/v1/ia', { method: 'POST', body: { action, ...payload } }),
     createLeague: name => rpc('create_league', { p_name: name }),
@@ -347,7 +350,8 @@ function demoApi() {
   function addMission(area, kind, title, detail, xp, source, category = '', pledge = false) {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
-    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
+    const target_days = kind === 'reto' ? 30 : 1;
+    const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, target_days, progress_days: [], status: 'activa', expires_on: addDays(today(), { diaria: 0, semanal: 6, reto: 29 }[kind]), done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
     return m;
   }
@@ -416,7 +420,7 @@ function demoApi() {
       const hb = D.habits.find(y => y.id === id && !y.archived); if (!hb) fail('habito_invalido');
       const e = D.entries.find(x => x.habit_id === id && x.day === today());
       if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp }; }
-      if (!onDay(hb.days, today())) fail('habito_no_hoy');
+      if (!hb.weekly_target && !onDay(hb.days, today())) fail('habito_no_hoy');
       const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
       return { done: true, xp: n.xp };
     },
@@ -434,9 +438,40 @@ function demoApi() {
     async completeMission(id) {
       await wait();
       const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'activa') fail('mision_invalida');
-      if (m.expires_on < today()) fail('mision_caducada');
+      const t = today();
+      if (m.expires_on < t) fail('mision_caducada');
+      const target = m.target_days || 1;
+      if (target > 1) {
+        const days = Array.isArray(m.progress_days) ? [...m.progress_days] : [];
+        if (days.includes(t)) {
+          m.progress_days = days.filter(d => d !== t); save();
+          return { done: false, today: false, days: m.progress_days.length, target, xp: 0 };
+        }
+        days.push(t);
+        m.progress_days = days;
+        if (days.length >= target) {
+          const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
+          m.status = 'hecha'; m.done_at = new Date().toISOString(); save();
+          return { done: true, today: true, days: days.length, target, xp: e.xp };
+        }
+        save();
+        return { done: false, today: true, days: days.length, target, xp: 0 };
+      }
       const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
-      m.status = 'hecha'; m.done_at = new Date().toISOString(); save(); return { xp: e.xp };
+      m.status = 'hecha'; m.done_at = new Date().toISOString(); save(); return { done: true, xp: e.xp };
+    },
+    async uncompleteMission(id) {
+      await wait();
+      const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'hecha') fail('mision_invalida');
+      const removed = D.entries.filter(e => e.mission_id === m.id);
+      const xp = removed.reduce((s, e) => s + e.xp, 0);
+      D.entries = D.entries.filter(e => e.mission_id !== m.id);
+      if ((m.target_days || 1) > 1 && Array.isArray(m.progress_days)) {
+        const t = today();
+        m.progress_days = m.progress_days.includes(t) ? m.progress_days.filter(d => d !== t) : m.progress_days.slice(0, -1);
+      }
+      m.status = 'activa'; m.done_at = null; save();
+      return { xp };
     },
     async discardMission(id) { await wait(); const m = D.missions.find(x => x.id === id); if (m && m.status === 'activa') { if (m.pledge) fail('compromiso_activo'); m.status = 'descartada'; } save(); },
     async ia(action, payload) {
@@ -677,6 +712,10 @@ const mySeries = () => {
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
 const habitDone = id => S.entries.some(e => e.habit_id === id && e.day === dk());
+const habitWeekCount = (id, tday = dk()) => {
+  const ws = weekStart(tday);
+  return new Set(S.entries.filter(e => e.habit_id === id && e.day >= ws && e.day <= tday).map(e => e.day)).size;
+};
 
 async function loadAll() {
   const d = await api.loadMe();
@@ -1004,17 +1043,25 @@ function viewHoy() {
   // Hábitos
   const tday = dk();
   const allHabits = S.habits.filter(x => areaById(x.area_id));
-  const habits = allHabits.filter(x => onDay(x.days, tday) || habitDone(x.id));
+  const habits = allHabits.filter(x => x.weekly_target || onDay(x.days, tday) || habitDone(x.id));
   const notToday = allHabits.filter(x => !habits.includes(x));
   const doneCount = habits.filter(x => habitDone(x.id)).length;
   out.push(h('section', { class: 'sec' },
     secHead(habits.length ? 'Hábitos de hoy · ' + doneCount + '/' + habits.length : 'Hábitos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
     habits.length ? h('div', { class: 'list' }, habits.map(hb => {
       const a = areaById(hb.area_id), done = habitDone(hb.id);
+      const wc = hb.weekly_target ? habitWeekCount(hb.id, tday) : 0;
+      const wMet = hb.weekly_target && wc >= hb.weekly_target;
       return h('div', { class: 'row' + (done ? ' done' : '') },
         h('button', { class: 'check' + (done ? ' on' : ''), type: 'button', vars: { '--c': color(a.color) }, 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) },
           s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
-        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title), h('div', { class: 'row-meta' }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), h('span', null, a.name), hb.days && hb.days !== 127 ? h('span', null, daysLabel(hb.days)) : null)),
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title),
+          h('div', { class: 'row-meta' },
+            h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }),
+            h('span', null, a.name),
+            hb.weekly_target
+              ? h('span', { class: 'week-pill' + (wMet ? ' met' : '') }, wc + '/' + hb.weekly_target + ' sem.' + (wMet ? ' ✓' : ''))
+              : (hb.days && hb.days !== 127 ? h('span', null, daysLabel(hb.days)) : null))),
         h('span', { class: 'row-xp' }, '+' + hb.xp));
     })) : emptyBox(allHabits.length ? 'Hoy no toca ningún hábito' : 'Sin hábitos todavía', allHabits.length ? 'Descansa o registra otra cosa que hayas hecho.' : 'Los hábitos se marcan con un toque y suman su XP cada día.', allHabits.length ? null : btn('Añadir hábito', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' })),
     notToday.length ? h('p', { class: 'small faint', style: 'padding:0 2px' }, 'Hoy no tocan: ' + notToday.map(x => x.title).join(' · ')) : null));
@@ -1087,14 +1134,38 @@ function gapLine(rows) {
 
 function missionRow(m) {
   const a = areaById(m.area_id);
-  const left = diffDays(dk(), m.expires_on);
+  const t = dk();
+  const left = diffDays(t, m.expires_on);
   const exp = left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días';
+  const target = m.target_days || 1;
+  const isChallenge = target > 1;
+  const pDays = Array.isArray(m.progress_days) ? m.progress_days : [];
+  const todayDone = isChallenge && pDays.includes(t);
+  const cnt = pDays.length;
+  const accentC = m.pledge ? 'var(--down)' : color(a ? a.color : 0);
+  const onCheck = ev => act('m' + m.id, async () => {
+    const r = await api.completeMission(m.id);
+    if (r && r.xp > 0) popXp(ev, r.xp);
+    if (navigator.vibrate) navigator.vibrate(10);
+    return r;
+  }, {
+    ok: r => {
+      if (isChallenge && r && !r.done) return r.today ? `Día ${r.days} de ${r.target} marcado` : `Día de hoy desmarcado (${r.days}/${r.target})`;
+      if (isChallenge && r && r.done) return `+${r.xp} XP · ¡Reto de ${r.target} días completado!`;
+      return '+' + (r ? r.xp : m.xp) + ' XP · ' + (m.pledge ? 'compromiso cumplido' : 'misión cumplida');
+    },
+    undo: r => r && r.done ? { label: 'Deshacer', run: () => act('um' + m.id, () => api.uncompleteMission(m.id), { ok: 'Misión desmarcada' }).catch(() => {}) } : null
+  }).catch(() => {});
+
   return h('div', { class: 'row' + (m.pledge ? ' pledge' : '') },
-    h('button', { class: 'check', type: 'button', vars: { '--c': m.pledge ? 'var(--down)' : color(a ? a.color : 0) }, 'aria-label': 'Completar ' + m.title, disabled: ui.busy['m' + m.id], onclick: ev => act('m' + m.id, async () => { const r = await api.completeMission(m.id); popXp(ev, r.xp); if (navigator.vibrate) navigator.vibrate(10); return r; }, { ok: r => '+' + r.xp + ' XP · ' + (m.pledge ? 'compromiso cumplido' : 'misión cumplida') }).catch(() => {}) },
+    h('button', { class: 'check' + (todayDone ? ' on' : ''), type: 'button', vars: { '--c': accentC }, 'aria-pressed': todayDone ? 'true' : 'false', 'aria-label': (isChallenge ? (todayDone ? 'Desmarcar hoy en ' : 'Marcar hoy en ') : 'Completar ') + m.title, disabled: ui.busy['m' + m.id], onclick: onCheck },
       s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
       m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
+      isChallenge ? h('div', { class: 'reto-prog' },
+        bar(cnt / target * 100, accentC, 'ret' + m.id),
+        h('span', { class: 'num' }, cnt + '/' + target + ' días' + (todayDone ? ' · Hoy ✓' : ''))) : null,
       h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
     h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
       h('span', { class: 'row-xp' }, '+' + m.xp),
@@ -1171,18 +1242,25 @@ function viewMisiones() {
   if (missedPledges.length) out.push(h('details', null, h('summary', { class: 'down' }, 'Compromisos incumplidos (' + missedPledges.length + ')'),
     h('div', { class: 'list' }, missedPledges.map(m => h('div', { class: 'row pledge' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'pledge-tag' }, '−1%'), h('span', null, 'Caducó ' + dateLabel(m.expires_on)))), h('span', { class: 'row-xp down' }, '−1%'))))));
   if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
-    h('div', { class: 'list' }, done.map(m => h('div', { class: 'row done' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.category ? h('span', { class: 'cat-pill' }, m.category) : null, m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')), h('span', { class: 'row-xp' }, '+' + m.xp))))));
+    h('div', { class: 'list' }, done.map(m => {
+      const a = areaById(m.area_id);
+      return h('div', { class: 'row done' },
+        h('button', { class: 'check on', type: 'button', vars: { '--c': color(a ? a.color : 0) }, 'aria-pressed': 'true', 'aria-label': 'Desmarcar ' + m.title, disabled: ui.busy['um' + m.id], onclick: () => act('um' + m.id, () => api.uncompleteMission(m.id), { ok: 'Misión desmarcada' }).catch(() => {}) },
+          s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), m.category ? h('span', { class: 'cat-pill' }, m.category) : null, m.done_at ? dateLabel(dk(new Date(m.done_at))) : '')),
+        h('span', { class: 'row-xp' }, '+' + m.xp));
+    }))));
   if (filteredArea) {
     const areaHabits = S.habits.filter(hb => hb.area_id === filteredArea.id);
-    const w7 = addDays(t, -6);
     out.push(h('section', { class: 'sec' },
       secHead('Hábitos de esta habilidad', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
       h('div', { class: 'card' },
         areaHabits.length
           ? h('div', { class: 'habit-list' }, areaHabits.map(hb => {
-              const done7 = new Set(S.entries.filter(e => e.habit_id === hb.id && e.day >= w7).map(e => e.day)).size;
+              const wc = habitWeekCount(hb.id, t);
+              const prog = hb.weekly_target ? ` · ${wc}/${hb.weekly_target} sem.` : (wc ? ` · ${wc}/7 sem.` : '');
               return h('div', { class: 'habit-line' },
-                h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + daysLabel(hb.days) + (done7 ? ' · ' + done7 + '/7 sem.' : ''))),
+                h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + habitLabel(hb) + prog)),
                 h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'));
             }))
           : h('p', { class: 'small muted' }, 'Sin hábitos en esta habilidad todavía.'),
@@ -1833,18 +1911,24 @@ function sheetArea(sh) {
 function sheetHabit(sh) {
   const x = sh.habit || {};
   if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero una habilidad', null, btn('Crear habilidad', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
-  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id, days: x.days || 127 });
+  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id, days: x.days || 127, mode: x.weekly_target ? 'flex' : 'fixed', weekly: x.weekly_target || 3 });
+  const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Frecuencia' },
+    [['fixed', 'Días fijos'], ['flex', 'Veces / semana']].map(([k, lbl]) =>
+      h('button', { type: 'button', 'aria-pressed': st.mode === k ? 'true' : 'false', onclick: () => { st.mode = k; renderSheet(); } }, lbl)));
   const dayPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Días de la semana' }, DOW.map((d, i) => h('button', { type: 'button', 'aria-label': DOW_LONG[i], 'aria-pressed': st.days & (1 << i) ? 'true' : 'false', onclick: () => { const nx = st.days ^ (1 << i); if (nx) { st.days = nx; renderSheet(); } } }, d)));
+  const flexPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Veces por semana' }, [1, 2, 3, 4, 5, 6, 7].map(n =>
+    h('button', { type: 'button', 'aria-label': n + ' veces por semana', 'aria-pressed': st.weekly === n ? 'true' : 'false', onclick: () => { st.weekly = n; renderSheet(); } }, n + '×')));
   const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
   const sel = h('select', { id: 'hb-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
   const xv = h('span', { class: 'num' }, st.xp + ' XP');
   const xr = h('input', { type: 'range', id: 'hb-xp', min: 5, max: 40, step: 5, value: st.xp, oninput: e => { st.xp = Number(e.target.value); xv.textContent = st.xp + ' XP'; } });
   return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
     h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Habilidad', sel, 'hb-area'),
-      h('div', null, h('span', { class: 'label' }, 'Qué días · ' + daysLabel(st.days)), dayPick),
+      h('div', null, h('span', { class: 'label' }, 'Frecuencia · ' + (st.mode === 'flex' ? `${st.weekly}× por semana (cualquier día)` : daysLabel(st.days))), modeSeg,
+        h('div', { style: 'margin-top:8px' }, st.mode === 'flex' ? flexPick : dayPick)),
       h('div', null, h('label', { for: 'hb-xp' }, 'XP por día: ', xv), xr, h('p', { class: 'small faint', style: 'margin-top:6px' }, '5 un gesto de minutos · 15 media hora · 25-40 una hora o más de esfuerzo.'))),
     h('div', { class: 'actions' },
-      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp, days: st.days })); }, { busy: ui.busy.hab }),
+      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp, days: st.days, weekly_target: st.mode === 'flex' ? st.weekly : null })); }, { busy: ui.busy.hab }),
       x.id ? btn('Archivar', () => sheetRun('harch', () => api.archiveHabit(x.id)), { cls: 'line', busy: ui.busy.harch }) : null)];
 }
 
