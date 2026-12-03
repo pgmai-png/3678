@@ -762,13 +762,17 @@ function noticeOvertake(id) {
   const prev = store.get(key, null);
   store.set(key, { m, pos: i, ids: rows.map(r => r.user_id) });
   if (!prev || prev.m !== m || prev.pos === i) return;
+  // Si es la primera vez que se pinta esta liga en la sesión, la cuenta parte del puesto anterior
+  if (!counters.has('pos' + id)) counters.set('pos' + id, { from: prev.pos + 1, to: prev.pos + 1, t0: 0 });
+  markJust('pos' + id);
   if (i > prev.pos) {
     const by = rows.slice(0, i).find(r => !prev.ids.slice(0, prev.pos).includes(r.user_id));
     toast((by ? by.username : 'Alguien') + ' te ha adelantado. Vas ' + (i + 1) + 'º.', 'bad');
-    if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+    haptic('warn');
   } else {
     const passed = rows.slice(i + 1).find(r => prev.ids.slice(0, prev.pos).includes(r.user_id));
     toast('Has adelantado' + (passed ? ' a ' + passed.username : '') + '. Vas ' + (i + 1) + 'º.', 'good');
+    haptic('success');
   }
 }
 
@@ -784,8 +788,8 @@ async function act(key, fn, { reload = true, league = false, before: given, ok, 
     const ser = mySeries();
     const lv = levelInfo(totalXp(), 60).level;
     const u = undo ? undo(r) : null;
-    if (lv > before.level) openSheet({ type: 'levelup', level: lv });
-    else if (ser.todayMet && !before.met) toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u);
+    if (lv > before.level) { haptic('success'); openSheet({ type: 'levelup', level: lv }); }
+    else if (ser.todayMet && !before.met) { haptic('success'); toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u); }
     else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); }
     return r;
   } catch (e) {
@@ -806,23 +810,44 @@ function toast(msg, kind, action) {
   el.className = 'toast show' + (kind ? ' ' + kind : '') + (action ? ' has-action' : '');
   clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, action ? 5500 : 3200);
 }
-// Cuenta animada hasta el valor nuevo, desde el último mostrado
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Cuenta animada hasta el valor nuevo, desde el último mostrado. Si la vista se repinta a mitad
+// de la cuenta, el elemento nuevo sigue por donde iba el anterior en vez de saltar al final.
 const counters = new Map();
-function countUp(el, key, to, fmt) {
-  const from = counters.has(key) ? counters.get(key) : 1;
-  counters.set(key, to);
-  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(to); return; }
-  const t0 = performance.now(), dur = 900;
-  const step = now => {
-    const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
-    el.textContent = fmt(from + (to - from) * e);
-    if (p < 1 && el.isConnected) requestAnimationFrame(step);
+const COUNT_MS = 900;
+const countAt = (c, now) => { const p = Math.min(1, (now - c.t0) / COUNT_MS); return c.from + (c.to - c.from) * (1 - Math.pow(1 - p, 3)); };
+function countUp(el, key, to, fmt, start = 1) {
+  const now = performance.now();
+  let c = counters.get(key) || { from: start, to: start, t0: 0 };
+  if (c.to !== to) c = { from: countAt(c, now), to, t0: now };
+  counters.set(key, c);
+  if (now - c.t0 >= COUNT_MS || reduceMotion()) { el.textContent = fmt(to); return; }
+  const step = t => {
+    el.textContent = fmt(countAt(c, t));
+    if (t - c.t0 < COUNT_MS && el.isConnected && counters.get(key) === c) requestAnimationFrame(step);
   };
-  el.textContent = fmt(from);
+  el.textContent = fmt(countAt(c, now));
   requestAnimationFrame(step);
 }
+// Marcas de «acaba de pasar»: sobreviven a los repintados completos de render(). justAnim()
+// devuelve la clase y un retraso negativo para que la animación CSS continúe donde iba.
+const justAt = new Map();
+const markJust = key => justAt.set(key, performance.now());
+function justAnim(key, ms) {
+  const t = justAt.get(key);
+  if (t == null) return null;
+  const age = performance.now() - t;
+  if (age >= ms) { justAt.delete(key); return null; }
+  return { '--just-delay': -Math.round(age) + 'ms' };
+}
+// Háptica unificada (Android/Chrome; en iOS no hace nada)
+const HAPTIC = { tap: 10, success: [14, 50, 22], warn: [30, 60, 30] };
+function haptic(kind = 'tap') {
+  if (!navigator.vibrate) return;
+  try { navigator.vibrate(HAPTIC[kind] || HAPTIC.tap); } catch { /* sin vibración */ }
+}
 function popXp(ev, xp) {
-  if (!ev || !ev.clientX || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!ev || !ev.clientX || reduceMotion()) return;
   const el = h('div', { class: 'pop', style: `left:${ev.clientX - 14}px;top:${ev.clientY - 30}px` }, '+' + xp);
   document.body.append(el); setTimeout(() => el.remove(), 950);
 }
@@ -842,6 +867,12 @@ function btn(label, onclick, { cls = '', busy = false, disabled = false, ico, ty
   return h('button', { type, class: 'btn ' + cls, onclick, disabled: disabled || busy, 'aria-busy': busy ? 'true' : null, id },
     busy ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : (ico ? icon(ico) : null), label);
 }
+// Casilla de hábito/misión. Si se acaba de tocar, anima el trazo y el relleno aunque render() la haya recreado.
+function checkBtn(on, key, vars, attrs) {
+  const j = justAnim(key, 420);
+  return h('button', { ...attrs, type: 'button', class: 'check' + (on ? ' on' : '') + (j ? (on ? ' just-on' : ' just-off') : ''), vars: { ...vars, ...j }, 'aria-pressed': on ? 'true' : 'false' },
+    s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check })));
+}
 // Las barras se animan desde su último valor, no desde 0, aunque la vista se vuelva a pintar
 const widths = new Map();
 function grow(el, key, pctV) {
@@ -860,6 +891,7 @@ function bar(pctV, c, key) {
 }
 const aico = (a, lg) => h('span', { class: 'aico' + (lg ? ' lg' : ''), vars: { '--c': color(a ? a.color : 0) } }, icon(a ? a.icon : 'diana'));
 const avatar = (name, c, cls) => h('span', { class: 'avatar ' + (cls || ''), vars: { '--pc': color(c) }, 'aria-hidden': 'true' }, initial(name));
+const statNum = (n, unit, cls) => h('b', { class: cls }, n, h('small', null, unit));
 function secHead(title, action) { return h('div', { class: 'sec-head' }, h('h2', { class: 'sec-title' }, title), action || null); }
 function field(labelText, control, id) { return h('div', { class: 'field' }, h('label', { for: id }, labelText), control); }
 function emptyBox(title, text, action) { return h('div', { class: 'empty' }, h('b', null, title), text ? h('span', null, text) : null, action || null); }
@@ -1024,8 +1056,10 @@ function viewHoy() {
   for (let i = 20; i >= 0; i--) {
     const k = addDays(dk(), -i);
     const p = ser.list.find(x => x.k === k);
+    const jMet = i === 0 && ser.todayMet ? justAnim('daymet', 700) : null;
     const cell = h('i', {
-      class: p ? p.st : 'pre',
+      class: (p ? p.st : 'pre') + (jMet ? ' just' : ''),
+      vars: jMet,
       tabindex: 0,
       role: 'button',
       'aria-label': dateLabel(k) + ': ' + (p ? p.xp + ' XP' : 'antes de empezar'),
@@ -1043,12 +1077,15 @@ function viewHoy() {
     cell.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     strip.push(cell);
   }
+  const xpEl = h('span');
+  countUp(xpEl, 'todayxp', ser.todayXp, v => Math.round(v), 0);
+  const jChip = ser.todayMet ? justAnim('daymet', 700) : null;
   const meter = h('div', { class: 'meter' + (ser.todayMet ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': goal, 'aria-valuenow': Math.min(goal, ser.todayXp), 'aria-label': 'XP de hoy frente al mínimo diario' }, h('i'));
   grow(meter.firstChild, 'today', ser.todayXp / goal * 100);
   out.push(h('section', { class: 'today' },
     h('div', { class: 'today-row' },
-      h('div', { class: 'today-xp' }, ser.todayXp, h('span', null, ' / ' + goal + ' XP hoy')),
-      ser.todayMet ? h('span', { class: 'chip good' }, icon('check'), '1% sumado') : h('span', { class: 'chip' }, 'Faltan ', h('b', null, left), ' XP')),
+      h('div', { class: 'today-xp' }, xpEl, h('span', null, ' / ' + goal + ' XP hoy')),
+      ser.todayMet ? h('span', { class: 'chip good' + (jChip ? ' just' : ''), vars: jChip }, icon('check'), '1% sumado') : h('span', { class: 'chip' }, 'Faltan ', h('b', null, left), ' XP')),
     meter,
     h('div', { class: 'chips' },
       h('span', { class: 'chip' }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
@@ -1073,8 +1110,7 @@ function viewHoy() {
       const wc = hb.weekly_target ? habitWeekCount(hb.id, tday) : 0;
       const wMet = hb.weekly_target && wc >= hb.weekly_target;
       return h('div', { class: 'row' + (done ? ' done' : '') },
-        h('button', { class: 'check' + (done ? ' on' : ''), type: 'button', vars: { '--c': color(a.color) }, 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) },
-          s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
+        checkBtn(done, 'h' + hb.id, { '--c': color(a.color) }, { 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) }),
         h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title),
           h('div', { class: 'row-meta' },
             h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }),
@@ -1163,10 +1199,10 @@ function missionRow(m) {
   const todayDone = isChallenge && pDays.includes(t);
   const cnt = pDays.length;
   const accentC = m.pledge ? 'var(--down)' : color(a ? a.color : 0);
-  const onCheck = ev => act('m' + m.id, async () => {
+  const onCheck = ev => { haptic('tap'); return act('m' + m.id, async () => {
     const r = await api.completeMission(m.id);
     if (r && r.xp > 0) popXp(ev, r.xp);
-    if (navigator.vibrate) navigator.vibrate(10);
+    markJust('m' + m.id);
     return r;
   }, {
     ok: r => {
@@ -1175,11 +1211,10 @@ function missionRow(m) {
       return '+' + (r ? r.xp : m.xp) + ' XP · ' + (m.pledge ? 'compromiso cumplido' : 'misión cumplida');
     },
     undo: r => r && r.done ? { label: 'Deshacer', run: () => act('um' + m.id, () => api.uncompleteMission(m.id), { ok: 'Misión desmarcada' }).catch(() => {}) } : null
-  }).catch(() => {});
+  }).catch(() => {}); };
 
   return h('div', { class: 'row' + (m.pledge ? ' pledge' : '') },
-    h('button', { class: 'check' + (todayDone ? ' on' : ''), type: 'button', vars: { '--c': accentC }, 'aria-pressed': todayDone ? 'true' : 'false', 'aria-label': (isChallenge ? (todayDone ? 'Desmarcar hoy en ' : 'Marcar hoy en ') : 'Completar ') + m.title, disabled: ui.busy['m' + m.id], onclick: onCheck },
-      s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: P.check }))),
+    checkBtn(todayDone, 'm' + m.id, { '--c': accentC }, { 'aria-label': (isChallenge ? (todayDone ? 'Desmarcar hoy en ' : 'Marcar hoy en ') : 'Completar ') + m.title, disabled: ui.busy['m' + m.id], onclick: onCheck }),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
       m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
@@ -1312,10 +1347,13 @@ function viewLiga() {
   const rows = standings();
   const g = gapLine(rows);
   const top = Math.max(1, ...rows.map(r => r.mxp));
+  const posEl = h('span');
+  countUp(posEl, 'pos' + lg.id, g.pos, v => Math.round(v), g.pos);
+  const jPos = justAnim('pos' + lg.id, 600);
   out.push(h('section', { class: 'board', 'aria-label': 'Clasificación del mes' },
-    h('div', { class: 'board-head' }, h('span', { class: 'board-pos' }, g.pos, h('sup', null, 'º')),
+    h('div', { class: 'board-head' }, h('span', { class: 'board-pos' + (jPos ? ' just' : ''), vars: jPos }, posEl, h('sup', null, 'º')),
       h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
-    h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
+    h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), 'data-flip': lg.id + ':' + r.user_id, vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
       h('span', { class: 'p' }, i + 1),
       h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username)),
       h('span', { class: 'x' }, r.mxp),
@@ -1334,7 +1372,7 @@ function viewLiga() {
         h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, h('span', null, p.username), h('span', { class: 'faint', style: 'font-weight:500' }, ' · ' + what)),
           h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[f.kind]), h('span', null, f.area_name), h('span', null, dateLabel(dk(new Date(f.created_at))) + ', ' + timeLabel(f.created_at)), h('span', { class: 'up', style: 'font-family:var(--f-mono);font-weight:600' }, '+' + f.xp))),
         mine ? (f.kudos ? h('span', { class: 'kudo', title: 'Ánimos recibidos' }, icon('pulgar'), f.kudos) : null)
-          : h('button', { class: 'kudo', type: 'button', 'aria-pressed': f.mine ? 'true' : 'false', 'aria-label': 'Dar ánimo a ' + p.username, onclick: () => act('k' + f.id, () => api.kudos(f.id), { reload: false, league: true }).catch(() => {}) }, icon('pulgar'), f.kudos || ''));
+          : h('button', { class: 'kudo', type: 'button', 'aria-pressed': f.mine ? 'true' : 'false', 'aria-label': 'Dar ánimo a ' + p.username, onclick: () => { haptic('tap'); act('k' + f.id, () => api.kudos(f.id), { reload: false, league: true }).catch(() => {}); } }, icon('pulgar'), f.kudos || ''));
     })) : emptyBox('Sin actividad esta semana', 'Lo que marquéis aparecerá aquí. De los registros libres solo se ve la habilidad, no el texto.')));
 
   // Mes pasado y ruleta
@@ -1412,11 +1450,12 @@ async function doSpin() {
     const g2 = document.getElementById('wheel');
     const i = Math.max(0, items.findIndex(p => p.text === sp.result));
     const target = 360 * 6 - ((i + 0.5) / items.length) * 360;
-    if (g2) { g2.getBoundingClientRect(); g2.style.transform = `rotate(${target}deg)`; }
+    if (g2) { g2.getBoundingClientRect(); g2.style.transform = `rotate(${target}deg)`; haptic('tap'); }
     setTimeout(() => {
       if (!S.league || S.league.id !== lid) return;
       S.league.spin = sp;
       if (ui.tab === 'liga') render();
+      haptic('warn');
       toast('Castigo: ' + sp.result);
     }, g || g2 ? 4300 : 0);
   } catch { /* ya avisado */ }
@@ -1462,7 +1501,9 @@ function radarCard() {
   });
   // Polígonos: hace 7 días + actual con resplandor
   svg.append(s('polygon', { class: 'prev', points: poly(infos.map(o => o.prev)) }));
-  svg.append(s('polygon', { class: 'now', points: poly(infos.map(o => o.val)) }));
+  if (ui.shownTab !== 'ambitos') markJust('radar');
+  const jr = justAnim('radar', 450);
+  svg.append(s('polygon', { class: 'now' + (jr ? ' in' : ''), style: jr ? '--just-delay:' + jr['--just-delay'] : null, points: poly(infos.map(o => o.val)) }));
 
   const readout = h('div', { class: 'radar-readout', 'aria-live': 'polite' });
   const showInfo = o => {
@@ -1536,19 +1577,20 @@ function viewAmbitos() {
   return out;
 }
 
+// [nombre, descripción, icono, color, conseguido, progreso mostrado mientras está bloqueado]
 const ACHS = [
-  ['Primer paso', 'Consigue tus primeros puntos', 'chispa', 0, d => d.total > 0],
-  ['En marcha', 'Racha de 3 días', 'llama', 1, d => d.best >= 3],
-  ['Primera semana', 'Racha de 7 días', 'llama', 3, d => d.best >= 7],
-  ['Imparable', 'Racha de 30 días', 'llama', 5, d => d.best >= 30],
-  ['Club de los 100', 'Racha de 100 días', 'trofeo', 4, d => d.best >= 100],
-  ['Despegue', 'Progreso por encima de +10%', 'sube', 2, d => d.idx >= 1.1],
-  ['Al doble', 'Progreso por encima de +100%', 'sube', 6, d => d.idx >= 2],
-  ['Especialista', 'Nivel 5 en una habilidad', 'diana', 0, d => d.maxArea >= 5],
-  ['Vida en equilibrio', '3 habilidades en nivel 3', 'radar', 7, d => d.areas3 >= 3],
-  ['Cazador de retos', '10 misiones cumplidas', 'bandera', 1, d => d.missions >= 10],
-  ['Día perfecto', '250 XP en un mismo día', 'pesa', 3, d => d.maxDay >= DAY_CAP],
-  ['Constancia real', '50 días cumplidos', 'check', 2, d => d.met >= 50]
+  ['Primer paso', 'Consigue tus primeros puntos', 'chispa', 0, d => d.total > 0, () => 'Aún sin XP'],
+  ['En marcha', 'Racha de 3 días', 'llama', 1, d => d.best >= 3, d => d.best + '/3 días'],
+  ['Primera semana', 'Racha de 7 días', 'llama', 3, d => d.best >= 7, d => d.best + '/7 días'],
+  ['Imparable', 'Racha de 30 días', 'llama', 5, d => d.best >= 30, d => d.best + '/30 días'],
+  ['Club de los 100', 'Racha de 100 días', 'trofeo', 4, d => d.best >= 100, d => d.best + '/100 días'],
+  ['Despegue', 'Progreso por encima de +10%', 'sube', 2, d => d.idx >= 1.1, d => pct(d.idx) + '% / +10%'],
+  ['Al doble', 'Progreso por encima de +100%', 'sube', 6, d => d.idx >= 2, d => pct(d.idx) + '% / +100%'],
+  ['Especialista', 'Nivel 5 en una habilidad', 'diana', 0, d => d.maxArea >= 5, d => 'Nv ' + d.maxArea + '/5'],
+  ['Vida en equilibrio', '3 habilidades en nivel 3', 'radar', 7, d => d.areas3 >= 3, d => d.areas3 + '/3 habilidades'],
+  ['Cazador de retos', '10 misiones cumplidas', 'bandera', 1, d => d.missions >= 10, d => d.missions + '/10 misiones'],
+  ['Día perfecto', '250 XP en un mismo día', 'pesa', 3, d => d.maxDay >= DAY_CAP, d => d.maxDay + '/' + DAY_CAP + ' XP'],
+  ['Constancia real', '50 días cumplidos', 'check', 2, d => d.met >= 50, d => d.met + '/50 días']
 ];
 function viewProgreso() {
   const ser = mySeries();
@@ -1577,7 +1619,8 @@ function viewProgreso() {
     h('div', { class: 'hero-num num' }, numEl, h('small', null, '%')),
     h('div', { class: 'hero-chips' },
       ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
-        : h('span', { class: 'hc' }, icon('reloj'), 'Hoy en juego · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
+        : h('button', { type: 'button', class: 'hc go', onclick: () => goTab('hoy'), 'aria-label': 'Faltan ' + Math.max(0, goal - ser.todayXp) + ' XP para sumar el 1% de hoy. Ir a Hoy' }, 'Faltan ', h('b', null, Math.max(0, goal - ser.todayXp)), ' XP', h('span', { class: 'hc-arr', 'aria-hidden': 'true' }, '→')),
+      ser.todayMet ? null : h('span', { class: 'hc' }, icon('reloj'), 'Cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
       yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
       yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null,
       ser.missedPledges ? h('span', { class: 'hc down' }, '▼ −' + ser.missedPledges + '% por compromiso' + (ser.missedPledges > 1 ? 's' : '')) : null),
@@ -1614,17 +1657,18 @@ function viewPerfil() {
       h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
   out.push(h('div', { class: 'stats stats-4' },
     h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
-    h('div', { class: 'stat' }, h('b', null, ser.streak + (ser.streak === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Racha actual')),
-    h('div', { class: 'stat' }, h('b', null, ser.best + (ser.best === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Mejor racha')),
+    h('div', { class: 'stat' }, statNum(ser.streak, ser.streak === 1 ? 'día' : 'días'), h('span', { class: 'mono-label' }, 'Racha actual')),
+    h('div', { class: 'stat' }, statNum(ser.best, ser.best === 1 ? 'día' : 'días'), h('span', { class: 'mono-label' }, 'Mejor racha')),
     h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
 
   // Logros en Perfil
   out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
-    h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test]) => {
+    h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test, prog]) => {
       const on = test(d);
-      return h('div', { 'aria-label': name + (on ? ', conseguido' : ', bloqueado') },
+      const left = on ? null : prog(d);
+      return h('div', { 'aria-label': name + (on ? ', conseguido' : ', bloqueado · ' + left) },
         h('span', { class: on ? '' : 'off' }, s('svg', { viewBox: '0 0 30 30', 'aria-hidden': 'true' }, s('rect', { width: 30, height: 30, rx: 9, fill: color(c) }), s('g', { transform: 'translate(5 5) scale(.8333)', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: P[ic] })))),
-        h('b', null, name), h('span', null, desc));
+        h('b', null, name), h('span', null, desc), left ? h('em', { class: 'ach-prog num' }, left) : null);
     }))));
 
   out.push(h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => goTab('ajustes') },
@@ -1852,17 +1896,63 @@ function viewOnboarding() {
 }
 
 // ─── Hojas ───────────────────────────────────────────────────────────────────
-let lastFocus = null;
-function openSheet(sh) { lastFocus = document.activeElement; ui.sheet = sh; renderSheet(); }
-function closeSheet() { ui.sheet = null; renderSheet(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+let lastFocus = null, closeT = 0, flingNext = false;
+const SHEET_OUT_MS = 180;
+function openSheet(sh) { if (!ui.sheet) lastFocus = document.activeElement; ui.sheet = sh; renderSheet(); }
+// Cierre con salida animada: el estado se limpia ya; el DOM se retira al acabar la animación
+function closeSheet() {
+  if (!ui.sheet) return;
+  ui.sheet = null;
+  document.body.classList.remove('sheet-open');
+  const scrim = document.querySelector('#sheet > .scrim');
+  if (scrim && !reduceMotion()) {
+    scrim.classList.add('closing');
+    scrim.classList.toggle('flung', flingNext);
+    scrim.inert = true;
+    clearTimeout(closeT);
+    closeT = setTimeout(() => { if (!ui.sheet) document.getElementById('sheet').replaceChildren(); }, SHEET_OUT_MS);
+  } else renderSheet();
+  flingNext = false;
+  if (lastFocus && lastFocus.focus && lastFocus.isConnected) lastFocus.focus();
+}
+// Arrastre 1:1 desde el tirador: si se suelta lejos o rápido, se cierra; si no, vuelve a su sitio
+function dragToClose(handle, panel, scrim, canClose) {
+  let y0 = 0, t0 = 0, dy = 0, id = null;
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !canClose()) return;
+    id = e.pointerId; y0 = e.clientY; t0 = performance.now(); dy = 0;
+    panel.classList.add('dragging');
+    try { handle.setPointerCapture(id); } catch { /* sin captura: el arrastre sigue funcionando */ }
+  });
+  handle.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const d = e.clientY - y0;
+    dy = d > 0 ? d : Math.max(-14, d * 0.2); // hacia arriba, resistencia
+    panel.style.setProperty('--drag', dy + 'px');
+    scrim.style.setProperty('--fade', String(1 - clamp(dy / (panel.offsetHeight || 1), 0, 1) * 0.6));
+  });
+  const end = e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    panel.classList.remove('dragging');
+    const v = dy / Math.max(1, performance.now() - t0);
+    if (dy > Math.min(140, panel.offsetHeight * 0.3) || (dy > 24 && v > 0.5)) { haptic('tap'); flingNext = true; closeSheet(); return; }
+    panel.style.setProperty('--drag', '0px');
+    scrim.style.removeProperty('--fade');
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
 function renderSheet() {
   const root = document.getElementById('sheet');
   const sh = ui.sheet;
   document.body.classList.toggle('sheet-open', !!sh);
+  clearTimeout(closeT);
   if (!sh) { root.replaceChildren(); return; }
   const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress };
   const content = builders[sh.type](sh);
-  const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
+  const handle = h('div', { class: 'handle', 'aria-hidden': 'true' });
+  const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, handle, content);
   panel.addEventListener('keydown', e => {
     if (e.key !== 'Tab') return;
     const focusables = [...panel.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])')];
@@ -1871,12 +1961,19 @@ function renderSheet() {
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
-  root.replaceChildren(h('div', { class: 'scrim', onclick: e => { if (e.target === e.currentTarget && sh.type !== 'password') closeSheet(); } }, panel));
+  const scrim = h('div', { class: 'scrim', onclick: e => { if (e.target === e.currentTarget && sh.type !== 'password') closeSheet(); } }, panel);
+  // Si el contenido de la hoja se repinta (misma hoja), no se repite la animación de entrada
+  const prev = root.firstElementChild;
+  if (prev && prev.classList.contains('scrim') && !prev.classList.contains('closing') && prev.dataset.type === sh.type) scrim.classList.add('stay');
+  scrim.dataset.type = sh.type;
+  dragToClose(handle, panel, scrim, () => ui.sheet === sh && sh.type !== 'password');
+  root.replaceChildren(scrim);
   const f = panel.querySelector('input,textarea,select') || panel.querySelector('button');
   if (f) setTimeout(() => f.focus(), 30);
 }
 const head = title => h('div', { class: 'panel-head' }, h('h2', { class: 'panel-title', id: 'sheet-title' }, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: closeSheet }, icon('cerrar')));
-async function sheetRun(key, fn, opts) { try { await act(key, fn, opts); closeSheet(); } catch { renderSheet(); } }
+// Solo cierra si sigue abierta la misma hoja (act puede haber abierto la de subida de nivel)
+async function sheetRun(key, fn, opts) { const sh = ui.sheet; try { await act(key, fn, opts); if (ui.sheet === sh) closeSheet(); } catch { if (ui.sheet === sh) renderSheet(); } }
 
 function sheetArea(sh) {
   const a = sh.area || {};
@@ -2179,8 +2276,8 @@ function sheetYear(sh) {
     detail.replaceChildren(
       h('div', { class: 'stats stats-3' },
         h('div', { class: 'stat' }, h('b', { class: diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : '' }, p ? diffTxt : '—'), h('span', { class: 'mono-label' }, 'Ese día')),
-        h('div', { class: 'stat' }, h('b', null, p ? pct(p.idx) + '%' : '—'), h('span', { class: 'mono-label' }, 'Progreso')),
-        h('div', { class: 'stat' }, h('b', null, p ? p.xp + ' XP' : '0 XP'), h('span', { class: 'mono-label' }, 'Meta ' + (p ? p.goal : DAY_GOAL)))),
+        h('div', { class: 'stat' }, p ? statNum(pct(p.idx), '%') : h('b', null, '—'), h('span', { class: 'mono-label' }, 'Progreso')),
+        h('div', { class: 'stat' }, statNum(p ? p.xp : 0, 'XP'), h('span', { class: 'mono-label' }, 'Meta ' + (p ? p.goal : DAY_GOAL)))),
       entries.length
         ? h('div', { class: 'list' }, entries.map(e => {
             const a = areaById(e.area_id);
@@ -2208,7 +2305,9 @@ function sheetConfirm(sh) {
   return [head(sh.title), h('p', { class: 'muted' }, sh.text), inp ? field('Escribe ' + sh.require, inp, 'cf-req') : null, h('div', { class: 'actions' }, btn('Cancelar', closeSheet, { cls: 'ghost' }), okB)];
 }
 function sheetLevel(sh) {
-  return [h('span', { class: 'mono-label', id: 'sheet-title' }, 'Subes de nivel'), h('div', { class: 'big num' }, sh.level), h('div', { class: 'panel-title' }, rankOf(sh.level)),
+  const num = h('div', { class: 'big num' });
+  countUp(num, 'lvl' + sh.level, sh.level, v => Math.round(v), sh.level - 1);
+  return [h('span', { class: 'mono-label', id: 'sheet-title' }, 'Subes de nivel'), num, h('div', { class: 'panel-title' }, rankOf(sh.level)),
     h('p', { class: 'muted' }, 'Cada nivel cuesta más que el anterior. Lo que cuenta es volver mañana.'), btn('Seguir', closeSheet, { cls: 'block' })];
 }
 function sheetLeagueAdd() {
@@ -2244,13 +2343,14 @@ async function toggleHabit(hb, ev) {
     S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
     S.days[t] = (S.days[t] || 0) + add;
     popXp(ev, add);
-    if (navigator.vibrate) navigator.vibrate(10);
   } else {
     const prev = S.entries.find(e => e.habit_id === hb.id && e.day === t);
     const sub = prev ? prev.xp : hb.xp;
     S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
     S.days[t] = Math.max(0, (S.days[t] || 0) - sub);
   }
+  haptic('tap');
+  markJust('h' + hb.id);
   render();
   try {
     await act('h' + hb.id, () => api.toggleHabit(hb.id), { before, ok: r => r && r.done ? '+' + r.xp + ' XP · ' + hb.title : null, undo: r => r && r.done ? { label: 'Deshacer', run: () => toggleHabit(hb) } : null });
@@ -2295,6 +2395,38 @@ function goTab(t) {
 }
 
 // ─── Render ──────────────────────────────────────────────────────────────────
+// El dock se construye una vez y luego solo se actualiza, para que el indicador pueda deslizarse
+function paintNav() {
+  const nav = document.getElementById('nav');
+  let inner = nav.firstElementChild;
+  if (!inner || !inner.classList.contains('nav-in')) {
+    inner = h('div', { class: 'nav-in' }, h('span', { class: 'nav-pill off', 'aria-hidden': 'true' }),
+      TABS.map(([id, label, ic]) => h('button', { type: 'button', 'data-tab': id, onclick: () => goTab(id) }, h('span', { class: 'ico' }, icon(ic)), label)));
+    nav.replaceChildren(inner);
+  }
+  const cur = ui.tab === 'misiones' ? 'ambitos' : ui.tab;
+  for (const b of inner.querySelectorAll('button')) {
+    if (b.dataset.tab === cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  placePill(false);
+}
+function placePill(instant) {
+  const inner = document.querySelector('#nav .nav-in');
+  if (!inner) return;
+  const pill = inner.querySelector('.nav-pill');
+  const b = inner.querySelector('button[aria-current="page"]');
+  if (!b || !b.offsetWidth) { pill.classList.add('off'); return; }
+  // Centro del icono (no le afecta el scale de :active) relativo al dock, sin redondeos de offsetLeft
+  const r = b.querySelector('.ico').getBoundingClientRect(), box = inner.getBoundingClientRect();
+  const x = r.left + r.width / 2 - box.left - inner.clientLeft - pill.offsetWidth / 2;
+  const y = r.top + r.height / 2 - box.top - inner.clientTop - pill.offsetHeight / 2;
+  // Si venía oculto (Perfil/Ajustes o primer pintado) aparece en su sitio sin viajar
+  const jump = instant || pill.classList.contains('off');
+  pill.classList.toggle('instant', jump);
+  pill.style.transform = `translate(${x}px, ${y}px)`;
+  pill.classList.remove('off');
+  if (jump) { void pill.offsetWidth; pill.classList.remove('instant'); }
+}
 function render() {
   const main = document.getElementById('main');
   const top = document.getElementById('top'), nav = document.getElementById('nav');
@@ -2313,16 +2445,31 @@ function render() {
     me.textContent = initial(S.me.username); me.style.setProperty('--pc', color(S.me.color));
     me.classList.toggle('on', inPerfil);
     me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
-    nav.replaceChildren(h('div', { class: 'nav-in' }, TABS.map(([id, label, ic]) => h('button', { type: 'button', 'aria-current': (ui.tab === id || (id === 'ambitos' && ui.tab === 'misiones')) ? 'page' : null, onclick: () => goTab(id) }, h('span', { class: 'ico' }, icon(ic)), label))));
+    paintNav();
+    // Paso de «pendiente» a «cumplido» hoy (con independencia de qué lo haya provocado): celebración visual
+    const met = mySeries().todayMet;
+    if (met && ui.lastMet === false) markJust('daymet');
+    ui.lastMet = met;
     nodes = ({ progreso: viewProgreso, ambitos: viewAmbitos, misiones: viewMisiones, hoy: viewHoy, liga: viewLiga, perfil: viewPerfil, ajustes: viewAjustes }[ui.tab] || viewProgreso)();
   }
   // Conserva el foco y el texto del campo activo entre renders
   const active = document.activeElement && document.activeElement.id;
   const sel = active && document.activeElement.selectionStart;
+  // FLIP: posiciones de las filas marcadas con data-flip (clasificación de la liga) antes de repintar
+  const flipTop = el => el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top;
+  const flip = new Map([...main.querySelectorAll('[data-flip]')].map(el => [el.dataset.flip, flipTop(el)]));
   main.replaceChildren(...[].concat(nodes).flat().filter(Boolean));
+  ui.shownTab = ready ? ui.tab : null;
+  if (flip.size && !reduceMotion()) {
+    for (const el of main.querySelectorAll('[data-flip]')) {
+      const was = flip.get(el.dataset.flip);
+      const dy = was == null ? 0 : was - flipTop(el);
+      if (Math.abs(dy) > 1 && el.animate) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 460, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    }
+  }
   if (ui.expandFrom) {
     const from = ui.expandFrom; ui.expandFrom = null;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!reduceMotion()) {
       const hero = main.querySelector('.area-detail-hero');
       if (hero && hero.animate) {
         const to = hero.getBoundingClientRect();
@@ -2366,6 +2513,9 @@ async function boot() {
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
 document.getElementById('go-me').addEventListener('click', () => goTab(ui.tab === 'perfil' ? (ui.prevTab || 'progreso') : 'perfil'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
+window.addEventListener('resize', () => placePill(true));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => placePill(true));
+document.addEventListener('click', e => { if (e.target.closest('.seg button')) haptic('tap'); });
 window.addEventListener('online', paintSync);
 window.addEventListener('offline', paintSync);
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.installEvt = e; });
