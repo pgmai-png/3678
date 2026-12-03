@@ -132,6 +132,27 @@ Deno.serve(async (req) => {
       return json(await send(subs, { title: "3678% · prueba", body: "Así te llegará el recordatorio diario.", url: SITE, tag: "prueba" }));
     }
 
+    if (action === "nudge") {
+      const auth = req.headers.get("Authorization") ?? "";
+      const asUser = createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+      const { data: { user } } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+      if (!user) return json({ error: "sin_sesion" }, 401);
+      const leagueId = String(body.league_id ?? ""), toId = String(body.to_user ?? "");
+      if (!leagueId || !toId) return json({ error: "datos" }, 400);
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const { data: nudged } = await admin.from("league_nudges").select("id").eq("league_id", leagueId).eq("from_user", user.id).eq("to_user", toId).eq("day", today).maybeSingle();
+      if (!nudged) return json({ error: "no_permitido" }, 403);
+      const { data: prof } = await admin.from("profiles").select("username").eq("id", user.id).single();
+      const { data: subs } = await admin.from("push_subs").select("endpoint,p256dh,auth").eq("user_id", toId);
+      if (!subs?.length) return json({ sent: 0 });
+      return json(await send(subs, {
+        title: `${prof?.username ?? "Un rival"} te dio un toque`,
+        body: "Aún estás a tiempo de sumar tu 1% de hoy en la liga.",
+        url: SITE,
+        tag: "nudge-" + leagueId,
+      }));
+    }
+
     return json({ error: "accion" }, 400);
   } catch (e) {
     console.error(e);

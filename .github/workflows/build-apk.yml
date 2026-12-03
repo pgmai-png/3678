@@ -37,6 +37,8 @@ jobs:
 
       - name: Build release APK
         working-directory: android
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || 'p3678keystore' }}
         run: gradle assembleRelease --no-daemon
 
       - name: Rename APK

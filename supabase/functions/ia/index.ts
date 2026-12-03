@@ -11,8 +11,9 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const DAILY_AI_CALLS = 25; // por persona y día: protege la cuota gratuita compartida
-const DISCOVER_TIMEOUT_MS = 7000;
-const CALL_TIMEOUT_MS = 18000;
+const DISCOVER_TIMEOUT_MS = 6000;
+const CALL_TIMEOUT_MS = 16000;
+const AI_DEADLINE_MS = 35000; // corta antes que el timeout de 45s del cliente
 const env = (k: string) => Deno.env.get(k) ?? "";
 const fetchWithTimeout = (url: string, init: RequestInit, ms: number) =>
   fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
@@ -102,7 +103,7 @@ function gemini(key: string): Provider {
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1500 },
+        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1500, thinkingConfig: { thinkingBudget: 0 } },
       }),
     }, CALL_TIMEOUT_MS),
     text: (d) => d?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "",
@@ -153,10 +154,13 @@ async function tryModel(p: Provider, model: string, prompt: string) {
 async function askAI(prompt: string): Promise<Record<string, unknown>> {
   const list = providers();
   if (!list.length) throw new HttpError(503, "ia_sin_configurar");
+  const deadline = Date.now() + AI_DEADLINE_MS;
   let quota = 0, other = 0;
   for (const p of list) {
+    if (Date.now() >= deadline) break;
     try {
       for (const model of await p.models()) {
+        if (Date.now() >= deadline) break;
         try { return await tryModel(p, model, prompt); }
         catch (e) {
           if (e instanceof SkipProvider) throw e;
@@ -186,9 +190,16 @@ const STYLE = "Escribe en español de España, cercano y directo, honesto: no ha
 // deno-lint-ignore no-explicit-any
 type Db = any;
 
-async function registro(db: Db, uid: string, text: string) {
+async function registro(db: Db, uid: string, text: string, reqId = "") {
   text = cut(text, 600).trim();
   if (text.length < 3) throw new HttpError(400, "texto_corto");
+  const cleanReq = cut(reqId, 64).trim();
+  if (cleanReq) {
+    const { data: dup } = await db.from("entries").select("id,area_id,xp,feedback,tip").eq("user_id", uid).eq("req_id", cleanReq);
+    if (dup?.length) {
+      return { items: dup.map((d: Record<string, unknown>) => ({ id: d.id, areaId: d.area_id, xp: d.xp, feedback: d.feedback, tip: d.tip })), nota: "" };
+    }
+  }
   const [{ data: areas }, { data: recent }, { data: prof }] = await Promise.all([
     db.from("areas").select("id,name,goal,context").eq("user_id", uid).order("position"),
     db.from("entries").select("area_id,text,xp,day").eq("user_id", uid).order("created_at", { ascending: false }).limit(8),
@@ -198,11 +209,11 @@ async function registro(db: Db, uid: string, text: string) {
   const names: Record<string, string> = Object.fromEntries(areas.map((a: { id: string; name: string }) => [a.id, a.name]));
   const prompt =
     `Eres el motor de puntuación de 3678%, una app de progreso personal: mejorar un 1% cada día. Hoy es ${madridToday()}.\n` +
-    `Mínimo diario del usuario: ${prof?.day_goal ?? 40} XP.\n` +
+    `Mínimo diario del usuario: ${prof?.day_goal ?? 50} XP.\n` +
     `ÁMBITOS: ${JSON.stringify(areas.map((a: Record<string, string>) => ({ id: a.id, nombre: a.name, objetivo: a.goal, contexto: a.context })))}\n` +
     `ÚLTIMOS REGISTROS: ${JSON.stringify((recent ?? []).map((r: Record<string, unknown>) => ({ ambito: names[r.area_id as string] ?? "?", texto: r.text, xp: r.xp, dia: r.day })))}\n` +
     `NUEVO REGISTRO: ${JSON.stringify(text)}\n\n` +
-    "Tarea: asigna el registro a uno o varios ámbitos (solo ids de la lista). Para cada uno, XP entero de 5 a 50 según esfuerzo y tiempo reales: " +
+    "Tarea: asigna el registro a 1 o 2 ámbitos como máximo (solo ids de la lista). Para cada uno, XP entero de 5 a 50 según esfuerzo y tiempo reales: " +
     "5 un gesto mínimo, 15 unos 30-45 minutos, 25 una sesión sólida de 1-2 h, 40-50 algo excepcional. No infles. " +
     "Si el texto es vago, puntúa bajo. Si no encaja en ningún ámbito o no describe algo hecho, devuelve entries vacío y explica en nota cómo reformularlo. " +
     "Añade feedback (máx. 2 frases) y mejora concreta (1-2 frases) para ese ámbito, según su objetivo y los registros previos.\n" +
@@ -211,15 +222,19 @@ async function registro(db: Db, uid: string, text: string) {
   const items: unknown[] = [];
   const seen = new Set<string>();
   let capped = false;
+  let budget = 60; // tope total por envío para evitar inflado multi-habilidad
   for (const e of (Array.isArray(out.entries) ? out.entries : []) as Record<string, unknown>[]) {
     const areaId = String(e?.areaId ?? "");
-    if (!names[areaId] || seen.has(areaId)) continue;
+    if (!names[areaId] || seen.has(areaId) || seen.size >= 2 || budget < 5) continue;
     seen.add(areaId);
+    const reqXp = clamp(Math.round(Number(e.xp) || 5), 5, Math.min(50, budget));
     const { data, error } = await db.rpc("ia_award", {
-      p_uid: uid, p_area: areaId, p_text: text, p_xp: clamp(Math.round(Number(e.xp) || 5), 5, 50),
+      p_uid: uid, p_area: areaId, p_text: text, p_xp: reqXp,
       p_fb: cut(e.feedback, 400), p_tip: cut(e.mejora, 400),
     });
     if (error) { if (String(error.message).includes("tope_diario")) { capped = true; break; } throw new HttpError(500, "bd_error"); }
+    if (cleanReq && data?.id) await db.from("entries").update({ req_id: cleanReq }).eq("id", data.id);
+    budget -= Number(data.xp) || reqXp;
     items.push({ id: data.id, areaId, xp: data.xp, feedback: data.feedback, tip: data.tip });
   }
   return { items, nota: items.length ? "" : capped ? "tope_diario" : cut(out.nota, 400) };
@@ -407,16 +422,20 @@ Deno.serve(async (req) => {
     if ((action === "mision" || action === "habito") && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
     if ((action === "misiones" || action === "mision" || action === "habitos" || action === "habito") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
-    const { data: ok, error } = await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS });
-    if (error) throw new HttpError(500, "bd_error");
-    if (!ok) throw new HttpError(429, "limite_diario_ia");
+    // Comprueba cuota antes sin consumirla; solo se descuenta cuando la acción tiene éxito
+    const { data: usage } = await admin.from("ai_usage").select("calls").eq("user_id", user.id).eq("day", madridToday()).maybeSingle();
+    if ((usage?.calls ?? 0) >= DAILY_AI_CALLS) throw new HttpError(429, "limite_diario_ia");
 
-    if (action === "registro") return json(await registro(admin, user.id, String(body.text ?? "")));
-    if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? "")));
-    if (action === "mision") return json(await mision(admin, user.id, String(body.area_id ?? ""), String(body.kind ?? "semanal"), String(body.title ?? ""), String(body.category ?? ""), !!body.pledge));
-    if (action === "habitos") return json(await habitos(admin, user.id, String(body.area_id ?? "")));
-    if (action === "habito") return json(await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? "")));
-    return json(await informe(admin, user.id));
+    let resPayload: unknown;
+    if (action === "registro") resPayload = await registro(admin, user.id, String(body.text ?? ""), String(body.req_id ?? ""));
+    else if (action === "misiones") resPayload = await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? ""));
+    else if (action === "mision") resPayload = await mision(admin, user.id, String(body.area_id ?? ""), String(body.kind ?? "semanal"), String(body.title ?? ""), String(body.category ?? ""), !!body.pledge);
+    else if (action === "habitos") resPayload = await habitos(admin, user.id, String(body.area_id ?? ""));
+    else if (action === "habito") resPayload = await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? ""));
+    else resPayload = await informe(admin, user.id);
+
+    await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS }).catch(() => {});
+    return json(resPayload);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);
     console.error(e);

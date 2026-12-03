@@ -89,6 +89,8 @@ const ERR = {
   ia_formato: 'La IA no ha respondido bien. Inténtalo otra vez.',
   sin_ambitos: 'Crea primero una habilidad.',
   nombre_usado: 'Ese nombre ya está cogido. Prueba otro.',
+  nudge_hoy: 'Ya le has dado un toque hoy en esta liga.',
+  rival_fuera: 'Esa persona ya no está en la liga.',
   red: 'Sin conexión. Revisa la red e inténtalo de nuevo.',
   sesion: 'Tu sesión ha caducado. Entra otra vez.'
 };
@@ -269,7 +271,8 @@ function remoteApi() {
     async loadMe() {
       await this.ensureUser();
       const u = me();
-      const [prof, areas, habits, missions, entries, days, axp, an, leagues, goals] = await Promise.all([
+      // Los toques son opcionales: si la migración 010 aún no está, no rompen la carga
+      const [prof, areas, habits, missions, entries, days, axp, an, leagues, goals, nudges] = await Promise.all([
         rest('/profiles?select=*&id=eq.' + u),
         rest('/areas?select=*&order=position,created_at'),
         rest('/habits?select=*&archived=is.false&order=created_at'),
@@ -279,9 +282,10 @@ function remoteApi() {
         rpc('my_area_xp'),
         rest('/analyses?select=*&order=created_at.desc&limit=1'),
         rest('/leagues?select=*&order=created_at'),
-        rest('/goal_changes?select=from_day,goal&order=from_day')
+        rest('/goal_changes?select=from_day,goal&order=from_day'),
+        rest('/league_nudges?select=league_id,from_user,created_at&to_user=eq.' + u + '&day=eq.' + dk() + '&order=created_at.desc').catch(() => [])
       ]);
-      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals };
+      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals, nudges };
     },
     createProfile: name => rpc('create_profile', { p_username: name }),
     updateProfile: (name, c, goal) => rpc('update_profile', { p_username: name, p_color: c, p_day_goal: goal }),
@@ -310,14 +314,20 @@ function remoteApi() {
     leaveLeague: id => rpc('leave_league', { p_league: id }),
     async loadLeague(id) {
       const period = prevMonth(monthOf(dk()));
-      const [board, days, feed, pun, spin] = await Promise.all([
+      const [board, days, feed, pun, spin, sent] = await Promise.all([
         rpc('league_board', { p_league: id }),
         rpc('league_days', { p_league: id, p_from: addDays(dk(), -400) }),
         rpc('league_feed', { p_league: id }),
         rest('/punishments?select=*&league_id=eq.' + id + '&order=created_at'),
-        rest('/spins?select=*&league_id=eq.' + id + '&period=eq.' + enc(period))
+        rest('/spins?select=*&league_id=eq.' + id + '&period=eq.' + enc(period)),
+        rest('/league_nudges?select=to_user&league_id=eq.' + id + '&from_user=eq.' + me() + '&day=eq.' + dk()).catch(() => [])
       ]);
-      return { board, days, feed, punishments: pun, spin: spin[0] || null };
+      return { board, days, feed, punishments: pun, spin: spin[0] || null, nudged: (sent || []).map(x => x.to_user) };
+    },
+    // El aviso push va aparte y sin esperar: el toque ya cuenta aunque el rival no tenga notificaciones
+    async nudge(league, to) {
+      await rpc('send_nudge', { p_league: league, p_to: to });
+      call('/functions/v1/avisos', { method: 'POST', body: { action: 'nudge', league_id: league, to_user: to } }).catch(() => {});
     },
     addPunishment: (league, text) => rest('/punishments', { method: 'POST', body: { league_id: league, text, added_by: me() } }),
     removePunishment: id => rest('/punishments?id=eq.' + id, { method: 'DELETE' }),
@@ -387,7 +397,12 @@ function demoApi() {
         a.xp += e.xp; if (e.day >= addDays(today(), -6)) a.xp7 += e.xp;
       }
       const sorted = [...D.entries].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      // Toque simulado: si aún no has cumplido hoy, el primer rival de ejemplo que sí lo ha hecho te da un toque
+      const lg0 = D.leagues[0];
+      const nudger = lg0 && (days[today()] || 0) < DAY_GOAL ? (D.others || []).find(o => (o.days[today()] || 0) >= o.day_goal) : null;
+      const nudges = nudger ? [{ league_id: lg0.id, from_user: nudger.id, created_at: new Date().toISOString() }] : [];
       return {
+        nudges,
         profile: D.profile, areas: [...D.areas].sort((a, b) => a.position - b.position), habits: D.habits.filter(x => !x.archived),
         missions: [...D.missions].sort((a, b) => b.created_at.localeCompare(a.created_at)), entries: sorted.slice(0, 200),
         days: Object.entries(days).sort().map(([day, xp]) => ({ day, xp })), areaXp: Object.values(axp),
@@ -582,7 +597,15 @@ function demoApi() {
         ...D.entries.filter(e => e.day >= week).map(e => { const a = D.areas.find(x => x.id === e.area_id) || {}; return { id: e.id, user_id: ME, kind: e.kind, title: e.kind === 'registro' ? '' : e.text, area_name: a.name, area_color: a.color, area_icon: a.icon, xp: e.xp, created_at: e.created_at, kudos: D.kudos.filter(k => k.entry === e.id).length, mine: false }; }),
         ...D.others.filter(o => mem.some(m => m.user_id === o.id)).flatMap(o => o.feed.map(f => ({ ...f, user_id: o.id, mine: D.kudos.some(k => k.entry === f.id && k.from === ME), kudos: f.kudos + (D.kudos.some(k => k.entry === f.id && k.from === ME) ? 1 : 0) })))
       ].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 40);
-      return { board, days, feed, punishments: D.punishments.filter(p => p.league_id === id), spin: D.spins.find(x => x.league_id === id && x.period === prevMonth(monthOf(today()))) || null };
+      const nudged = (D.nudges || []).filter(n => n.league_id === id && n.day === today()).map(n => n.to);
+      return { board, days, feed, punishments: D.punishments.filter(p => p.league_id === id), spin: D.spins.find(x => x.league_id === id && x.period === prevMonth(monthOf(today()))) || null, nudged };
+    },
+    async nudge(league, to) {
+      await wait(120);
+      D.nudges = (D.nudges || []).filter(n => n.day === today());
+      if (D.nudges.some(n => n.league_id === league && n.to === to)) fail('nudge_hoy');
+      if (!D.members.some(m => m.league_id === league && m.user_id === to)) fail('rival_fuera');
+      D.nudges.push({ league_id: league, to, day: today() }); save();
     },
     async addPunishment(league, text) { await wait(); if (D.punishments.filter(p => p.league_id === league).length >= 24) fail('demasiados_castigos'); D.punishments.push({ id: uid(), league_id: league, text, created_at: new Date().toISOString() }); save(); },
     async removePunishment(id) { await wait(); D.punishments = D.punishments.filter(p => p.id !== id); save(); },
@@ -698,7 +721,7 @@ function levelInfo(xp, k) {
 const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
-const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], league: null, leagueId: store.get('p3678_league', null) };
+const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], nudges: [], league: null, leagueId: store.get('p3678_league', null) };
 const ui = { tab: 'progreso', prevTab: 'progreso', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
@@ -737,15 +760,35 @@ const habitWeekCount = (id, tday = dk()) => {
   return new Set(S.entries.filter(e => e.habit_id === id && e.day >= ws && e.day <= tday).map(e => e.day)).size;
 };
 
-async function loadAll() {
-  const d = await api.loadMe();
+function applyData(d) {
   S.me = d.profile; S.areas = d.areas || []; S.habits = d.habits || []; S.missions = d.missions || []; S.entries = d.entries || [];
   S.days = Object.fromEntries((d.days || []).map(x => [x.day, x.xp]));
   S.areaXp = Object.fromEntries((d.areaXp || []).map(x => [x.area_id, x]));
   S.analysis = d.analysis; S.leagues = d.leagues || []; S.goals = d.goals || [];
+  S.nudges = (d.nudges || []).filter(n => !n.day || n.day === dk());
   if (!S.leagues.some(l => l.id === S.leagueId)) S.leagueId = S.leagues[0] ? S.leagues[0].id : null;
   store.set('p3678_league', S.leagueId);
-  S.loaded = true; ui.lastLoad = Date.now();
+  S.loaded = true;
+}
+// Caché stale-while-revalidate: lo último que dio el servidor, para pintar al instante al abrir.
+// Solo con backend real (la demo ya vive en este navegador) y se borra al cerrar sesión.
+const cacheKey = () => { const id = !DEMO && api.userId(); return id ? 'p3678_cache_' + id : null; };
+function readCache() { const k = cacheKey(); const c = k && store.get(k, null); if (k) ui.cacheKey = k; return c && c.d ? c : null; }
+// Tras perder la sesión ya no hay userId: se usa la última clave conocida
+function dropCache() { const k = cacheKey() || ui.cacheKey; if (k) store.del(k); }
+async function loadAll() {
+  const d = await api.loadMe();
+  applyData(d);
+  ui.lastLoad = Date.now();
+  const k = cacheKey();
+  if (k) ui.cacheKey = k;
+  if (k) store.set(k, { t: ui.lastLoad, d: { ...d, nudges: (d.nudges || []).map(n => ({ ...n, day: dk() })) } });
+}
+// Recarga en segundo plano agrupando toques seguidos (un solo viaje al servidor)
+let refreshT = 0;
+function refreshSoon(ms = 1200) {
+  clearTimeout(refreshT);
+  refreshT = setTimeout(() => { if (!Object.values(ui.busy).some(Boolean)) quiet(loadAll().then(() => { checkAchievements(); render(); })); else refreshSoon(ms); }, ms);
 }
 async function loadLeague() {
   if (!S.leagueId) { S.league = null; return; }
@@ -788,9 +831,13 @@ async function act(key, fn, { reload = true, league = false, before: given, ok, 
     const ser = mySeries();
     const lv = levelInfo(totalXp(), 60).level;
     const u = undo ? undo(r) : null;
+    let said = true;
     if (lv > before.level) { haptic('success'); openSheet({ type: 'levelup', level: lv }); }
     else if (ser.todayMet && !before.met) { haptic('success'); toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u); }
-    else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); }
+    else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); else said = false; }
+    else said = false;
+    // El logro espera a que se lea el aviso anterior (y no pisa un «Deshacer»)
+    checkAchievements(said ? (u ? 5600 : 1800) : 0);
     return r;
   } catch (e) {
     toast(e instanceof AppError ? e.message : 'Algo ha fallado. Inténtalo de nuevo.');
@@ -806,9 +853,10 @@ const quiet = p => p.catch(() => {});
 let toastT;
 function toast(msg, kind, action) {
   const el = document.getElementById('toast');
-  el.replaceChildren(h('span', null, msg), action ? h('button', { type: 'button', onclick: () => { el.className = 'toast'; action.run(); } }, icon('deshacer'), action.label) : null);
+  // Sin acción no se pasa null a replaceChildren (lo pintaría como el texto «null»)
+  el.replaceChildren(h('span', null, msg), ...(action ? [h('button', { type: 'button', onclick: () => { el.className = 'toast'; action.run(); } }, icon(action.ico || 'deshacer'), action.label)] : []));
   el.className = 'toast show' + (kind ? ' ' + kind : '') + (action ? ' has-action' : '');
-  clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, action ? 5500 : 3200);
+  clearTimeout(toastT); toastT = setTimeout(() => { el.className = 'toast'; }, action ? (action.ms || 5500) : 3200);
 }
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Cuenta animada hasta el valor nuevo, desde el último mostrado. Si la vista se repinta a mitad
@@ -1048,6 +1096,7 @@ function viewHoy() {
     ser.todayMet
       ? h('p', { class: 'page-sub' }, capDate + ' · +1% sumado hoy')
       : h('p', { class: 'page-sub' }, capDate, ' · cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight())))));
+  out.push(nudgeNotice(ser));
 
   // Estado del día
   const left = Math.max(0, goal - ser.todayXp);
@@ -1088,7 +1137,8 @@ function viewHoy() {
       ser.todayMet ? h('span', { class: 'chip good' + (jChip ? ' just' : ''), vars: jChip }, icon('check'), '1% sumado') : h('span', { class: 'chip' }, 'Faltan ', h('b', null, left), ' XP')),
     meter,
     h('div', { class: 'chips' },
-      h('span', { class: 'chip' }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
+      h('span', { class: 'chip streak' + (streakTier(ser.streak) ? ' s' + streakTier(ser.streak) : '') }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
+      streakRisk(ser) ? h('span', { class: 'chip bad risk', role: 'status' }, icon('reloj'), 'Racha en riesgo') : null,
       h('span', { class: 'chip' }, icon('copo'), h('b', null, ser.freezes), ser.freezes === 1 ? ' comodín' : ' comodines'),
       ser.todayXp >= DAY_CAP - 60 ? h('span', { class: 'chip bad' }, 'Tope: ' + (DAY_CAP - ser.todayXp) + ' XP') : null),
     h('div', { class: 'strip', 'aria-label': 'Últimos 21 días (toca un día para ver detalle)' }, strip),
@@ -1150,6 +1200,24 @@ function viewHoy() {
   return out;
 }
 
+// Racha: niveles visuales a los 7, 30 y 100 días; «en riesgo» desde las 20:00 de Madrid
+const streakTier = n => n >= 100 ? 3 : n >= 30 ? 2 : n >= 7 ? 1 : 0;
+const streakRisk = ser => !ser.todayMet && ser.streak > 0 && minutesToMidnight() <= 240;
+
+// Toques de rivales recibidos hoy (solo mientras el día sigue pendiente)
+function nudgeNotice(ser) {
+  if (ser.todayMet || !S.nudges.length) return null;
+  const nameOf = n => {
+    const p = S.league && S.league.id === n.league_id && S.league.board.find(b => b.user_id === n.from_user);
+    if (p) return p.username;
+    const l = S.leagues.find(x => x.id === n.league_id);
+    return l ? 'Alguien de «' + l.name + '»' : 'Alguien de tu liga';
+  };
+  const who = [...new Set(S.nudges.map(nameOf))];
+  return h('div', { class: 'notice nudge', role: 'status' }, icon('pulgar'),
+    h('span', null, h('b', null, who.join(', ')), who.length > 1 ? ' te han dado un toque.' : ' te ha dado un toque.', ' Aún estás a tiempo de sumar tu 1% de hoy.'));
+}
+
 function resultCards() {
   const r = ui.result;
   if (!r) return null;
@@ -1172,9 +1240,14 @@ function standings() {
   for (const d of L.days) (by[d.user_id] || (by[d.user_id] = {}))[d.day] = d.xp;
   return L.board.map(p => {
     const days = by[p.user_id] || {};
-    const ser = computeSeries(days, p.started, goalFn(p.goals, p.day_goal), t);
+    const gf = goalFn(p.goals, p.day_goal);
+    const ser = computeSeries(days, p.started, gf, t);
+    // Constancia sobre atracón: cada día computa como mucho el doble del mínimo (100 XP)
     let mxp = 0, pxp = 0;
-    for (const [k, v] of Object.entries(days)) { if (monthOf(k) === m) mxp += v; else if (monthOf(k) === pm) pxp += v; }
+    for (const [k, v] of Object.entries(days)) {
+      const c = Math.min(v, 2 * gf(k));
+      if (monthOf(k) === m) mxp += c; else if (monthOf(k) === pm) pxp += c;
+    }
     return { ...p, days, ser, mxp, pxp, idx: ser.idx, streak: ser.streak, todayMet: ser.todayMet, isMe: p.user_id === api.userId() };
   }).sort((a, b) => b.mxp - a.mxp || String(a.joined_at).localeCompare(String(b.joined_at)));
 }
@@ -1247,7 +1320,7 @@ function viewMisiones() {
     const x = axp(filteredArea.id), li = levelInfo(x.xp, 25);
     out.push(h('section', { class: 'card area-detail-hero', vars: { '--c': color(filteredArea.color) } },
       h('div', { class: 'sec-head', style: 'padding:0' },
-        h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
+        h('button', { type: 'button', class: 'back-btn', onclick: () => navBack('ambitos') }, '← Habilidades'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Editar ' + filteredArea.name, onclick: () => openSheet({ type: 'area', area: filteredArea }) }, icon('editar'))),
       h('div', { class: 'card-head' },
         aico(filteredArea, true),
@@ -1259,7 +1332,7 @@ function viewMisiones() {
       filteredArea.goal ? h('div', { class: 'small' }, h('span', { class: 'faint' }, 'Objetivo: '), filteredArea.goal) : null));
   } else {
     out.push(
-      h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('ambitos') }, '← Habilidades'),
+      h('button', { type: 'button', class: 'back-btn', onclick: () => navBack('ambitos') }, '← Habilidades'),
       h('div', null,
         h('h1', { class: 'page-title' }, 'Misiones'),
         h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales el domingo y los retos al final del mes.')));
@@ -1339,7 +1412,7 @@ function viewLiga() {
     return out;
   }
   const lg = S.leagues.find(l => l.id === S.leagueId) || S.leagues[0];
-  out.push(h('div', null, h('h1', { class: 'page-title' }, lg.name), h('p', { class: 'page-sub' }, 'Clasificación de ' + monthName(monthOf(dk())) + ' por XP del mes')));
+  out.push(h('div', null, h('h1', { class: 'page-title' }, lg.name), h('p', { class: 'page-sub' }, 'Clasificación de ' + monthName(monthOf(dk())) + ' por XP del mes · máx. ' + 2 * DAY_GOAL + ' XP por día')));
   out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Tus ligas' },
     S.leagues.map(l => h('button', { type: 'button', 'aria-pressed': l.id === S.leagueId ? 'true' : 'false', onclick: () => { S.leagueId = l.id; store.set('p3678_league', l.id); S.league = null; render(); quiet(loadLeague().then(render)); } }, l.name)),
     h('button', { type: 'button', onclick: () => openSheet({ type: 'league-add' }) }, icon('mas', ''), 'Otra liga')));
@@ -1358,7 +1431,8 @@ function viewLiga() {
       h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username)),
       h('span', { class: 'x' }, r.mxp),
       h('div', { class: 'b' }, bar(r.mxp / top * 100, color(r.color), 'lane' + r.user_id),
-        h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente'))))))));
+        h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente')))))),
+    nudgeBar(lg.id, rows)));
 
   // Actividad
   const names = Object.fromEntries(S.league.board.map(b => [b.user_id, b]));
@@ -1413,6 +1487,27 @@ function viewLiga() {
         navigator.share ? btn('Compartir', () => navigator.share({ title: '3678%', text: 'Únete a mi liga «' + lg.name + '» en 3678%', url: link }).catch(() => {}), { cls: 'ghost sm', ico: 'compartir' }) : null)),
     h('button', { class: 'link', type: 'button', style: 'color:var(--down);align-self:flex-start', onclick: () => openSheet({ type: 'confirm', title: 'Salir de ' + lg.name, text: 'Dejarás de aparecer en la clasificación. Tu XP no se pierde. Si eres la última persona, la liga se borra.', ok: 'Salir de la liga', danger: true, run: () => act('leave', async () => { await api.leaveLeague(lg.id); S.league = null; }) }) }, 'Salir de la liga')));
   return out;
+}
+
+// «Dar un toque»: uno al día por rival que aún no ha cumplido hoy
+function nudgeBar(lid, rows) {
+  const pending = rows.filter(r => !r.isMe && !r.todayMet);
+  if (!pending.length) return null;
+  const sent = (S.league && S.league.nudged) || [];
+  return h('div', { class: 'nudges' },
+    h('span', { class: 'mono-label' }, 'Sin cumplir hoy'),
+    h('div', { class: 'nudge-list' }, pending.map(r => {
+      const done = sent.includes(r.user_id), key = 'nudge' + r.user_id;
+      return h('button', { type: 'button', class: 'nudge-btn' + (done ? ' sent' : ''), vars: { '--pc': color(r.color) }, disabled: done || ui.busy[key], 'aria-busy': ui.busy[key] ? 'true' : null, onclick: () => sendNudge(lid, r) },
+        ui.busy[key] ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : icon(done ? 'check' : 'pulgar'),
+        done ? 'Toque enviado a ' : 'Dar un toque a ', h('b', null, r.username));
+    })));
+}
+function sendNudge(lid, r) {
+  haptic('tap');
+  const mark = () => { if (S.league && S.league.id === lid && !(S.league.nudged || []).includes(r.user_id)) S.league.nudged = [...(S.league.nudged || []), r.user_id]; };
+  act('nudge' + r.user_id, async () => { await api.nudge(lid, r.user_id); mark(); }, { reload: false, ok: 'Toque enviado a ' + r.username })
+    .catch(e => { if (e && e.message === ERR.nudge_hoy) { mark(); render(); } });
 }
 
 function wheel(items, spin) {
@@ -1592,6 +1687,32 @@ const ACHS = [
   ['Día perfecto', '250 XP en un mismo día', 'pesa', 3, d => d.maxDay >= DAY_CAP, d => d.maxDay + '/' + DAY_CAP + ' XP'],
   ['Constancia real', '50 días cumplidos', 'check', 2, d => d.met >= 50, d => d.met + '/50 días']
 ];
+function achData(ser = mySeries()) {
+  return {
+    total: totalXp(), best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
+    maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
+    areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
+    missions: S.missions.filter(m => m.status === 'hecha').length
+  };
+}
+// Avisa de los logros recién conseguidos. La primera vez solo memoriza los que ya tenías.
+let achT = 0;
+function checkAchievements(delay = 0) {
+  if (!S.loaded || !S.me) return;
+  const key = 'p3678_achs_' + (api.userId() || 'x');
+  const d = achData();
+  const have = ACHS.filter(a => a[4](d)).map(a => a[0]);
+  const prev = store.get(key, null);
+  store.set(key, have);
+  if (!prev) return;
+  const fresh = have.filter(n => !prev.includes(n));
+  if (!fresh.length) return;
+  clearTimeout(achT);
+  achT = setTimeout(() => {
+    haptic('success');
+    toast('Logro desbloqueado · ' + fresh.join(' · '), 'good ach-toast');
+  }, delay);
+}
 function viewProgreso() {
   const ser = mySeries();
   const goal = ser.todayGoal;
@@ -1621,6 +1742,7 @@ function viewProgreso() {
       ser.todayMet ? h('span', { class: 'hc up' }, '▲ +1% hoy')
         : h('button', { type: 'button', class: 'hc go', onclick: () => goTab('hoy'), 'aria-label': 'Faltan ' + Math.max(0, goal - ser.todayXp) + ' XP para sumar el 1% de hoy. Ir a Hoy' }, 'Faltan ', h('b', null, Math.max(0, goal - ser.todayXp)), ' XP', h('span', { class: 'hc-arr', 'aria-hidden': 'true' }, '→')),
       ser.todayMet ? null : h('span', { class: 'hc' }, icon('reloj'), 'Cierra en ', h('b', { id: 'countdown' }, hm(minutesToMidnight()))),
+      streakRisk(ser) ? h('span', { class: 'hc down' }, icon('llama'), 'Racha de ' + ser.streak + ' en riesgo') : null,
       yest && yest.st === 'miss' ? h('span', { class: 'hc down' }, '▼ −1% ayer') : null,
       yest && yest.st === 'frozen' ? h('span', { class: 'hc' }, icon('copo'), 'Ayer te salvó un comodín') : null,
       ser.missedPledges ? h('span', { class: 'hc down' }, '▼ −' + ser.missedPledges + '% por compromiso' + (ser.missedPledges > 1 ? 's' : '')) : null),
@@ -1638,14 +1760,9 @@ function viewPerfil() {
   const ser = mySeries();
   const total = totalXp();
   const gi = levelInfo(total, 60);
-  const d = {
-    total, best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
-    maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
-    areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
-    missions: S.missions.filter(m => m.status === 'hecha').length
-  };
+  const d = achData(ser);
   const out = [];
-  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab(ui.prevTab || 'progreso') }, '← Volver'));
+  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => navBack(ui.prevTab || 'progreso') }, '← Volver'));
   out.push(h('div', { class: 'sec-head', style: 'align-items:flex-end' },
     h('h1', { class: 'page-title' }, 'Perfil'),
     btn('Ajustes', () => goTab('ajustes'), { cls: 'sm ghost', ico: 'ajustes' })));
@@ -1682,7 +1799,7 @@ function viewPerfil() {
 
 function viewAjustes() {
   const out = [];
-  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab('perfil') }, '← Perfil'));
+  out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => navBack('perfil') }, '← Perfil'));
   out.push(h('h1', { class: 'page-title' }, 'Ajustes'));
 
   // Perfil, color y aspecto
@@ -1726,8 +1843,8 @@ function viewAjustes() {
     h('div', { class: 'actions' },
       btn('Exportar datos', exportJson, { cls: 'ghost', ico: 'compartir' }),
       DEMO ? btn('Reiniciar demo', () => openSheet({ type: 'confirm', title: 'Reiniciar la demo', text: 'Se borran todos los datos de prueba de este navegador.', ok: 'Reiniciar', danger: true, run: async () => { api.reset(); S.me = null; await loadAll(); render(); } }), { cls: 'line' })
-        : btn('Cerrar sesión', async () => { await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
-      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); location.replace(location.pathname); } }), { cls: 'danger' })),
+        : btn('Cerrar sesión', async () => { dropCache(); await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
+      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); dropCache(); location.replace(location.pathname); } }), { cls: 'danger' })),
     h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
       : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y la habilidad de tus registros.')));
@@ -1898,11 +2015,16 @@ function viewOnboarding() {
 // ─── Hojas ───────────────────────────────────────────────────────────────────
 let lastFocus = null, closeT = 0, flingNext = false;
 const SHEET_OUT_MS = 180;
-function openSheet(sh) { if (!ui.sheet) lastFocus = document.activeElement; ui.sheet = sh; renderSheet(); }
-// Cierre con salida animada: el estado se limpia ya; el DOM se retira al acabar la animación
-function closeSheet() {
+function openSheet(sh) {
+  if (!ui.sheet) { lastFocus = document.activeElement; navPush({ sheet: 1 }); }
+  ui.sheet = sh; renderSheet();
+}
+// Cierre con salida animada: el estado se limpia ya; el DOM se retira al acabar la animación.
+// Si la hoja tenía entrada propia en el historial, se consume para que Atrás no la «reabra».
+function closeSheet(fromHistory = false) {
   if (!ui.sheet) return;
   ui.sheet = null;
+  if (fromHistory !== true) navPop();
   document.body.classList.remove('sheet-open');
   const scrim = document.querySelector('#sheet > .scrim');
   if (scrim && !reduceMotion()) {
@@ -2138,7 +2260,7 @@ function sheetHow() {
     item('Comodines', 'Empiezas con uno y ganas otro cada 7 días seguidos (máximo 2). Si fallas un día y tienes comodín, se gasta solo: el progreso no baja y no pierdes la racha.'),
     item('Compromisos', 'Misiones innegociables que eliges sellar tú. No se pueden descartar y, si caducan sin cumplirse, bajan tu progreso −1% (ni los comodines las salvan).'),
     item('XP', 'Hábitos de 5 a 40. Registros con IA de 5 a 50 por habilidad; a mano, hasta 30 según el tiempo. La IA puntúa cada misión (5 a 100) según su dificultad real. Tope de 250 XP al día.'),
-    item('Liga', 'Gana quien más XP suma en el mes. El día 1, quien quedó último gira la ruleta del castigo.'),
+    item('Liga', `Gana quien más XP suma en el mes, contando como mucho ${2 * DAY_GOAL} XP por día: premia la constancia, no el atracón. Puedes dar un toque al día a cada rival que aún no haya cumplido. El día 1, quien quedó último gira la ruleta del castigo.`),
     btn('Entendido', closeSheet, { cls: 'block' })];
 }
 
@@ -2332,39 +2454,61 @@ function sheetPassword() {
 
 // ─── Acciones ────────────────────────────────────────────────────────────────
 async function toggleHabit(hb, ev) {
-  // Respuesta inmediata: se pinta el cambio antes de que conteste el servidor
+  if (ui.busy['h' + hb.id]) return;
+  // Respuesta inmediata: se pinta el cambio antes de que conteste el servidor y se revierte si falla
   const done = habitDone(hb.id);
   const t = dk();
   const before = { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
+  const snap = { entries: S.entries, day: S.days[t], areaXp: S.areaXp[hb.area_id] };
+  const bumpArea = n => { const a = { ...axp(hb.area_id), area_id: hb.area_id }; a.xp = Math.max(0, a.xp + n); a.xp7 = Math.max(0, a.xp7 + n); S.areaXp[hb.area_id] = a; };
+  let add = 0;
   if (!done) {
     const rem = DAY_CAP - (S.days[t] || 0);
     if (rem <= 0) return toast(ERR.tope_diario);
-    const add = Math.min(hb.xp, rem);
-    S.entries.unshift({ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() });
+    add = Math.min(hb.xp, rem);
+    S.entries = [{ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() }, ...S.entries];
     S.days[t] = (S.days[t] || 0) + add;
+    bumpArea(add);
     popXp(ev, add);
   } else {
     const prev = S.entries.find(e => e.habit_id === hb.id && e.day === t);
     const sub = prev ? prev.xp : hb.xp;
     S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
     S.days[t] = Math.max(0, (S.days[t] || 0) - sub);
+    bumpArea(-sub);
   }
   haptic('tap');
   markJust('h' + hb.id);
   render();
   try {
-    await act('h' + hb.id, () => api.toggleHabit(hb.id), { before, ok: r => r && r.done ? '+' + r.xp + ' XP · ' + hb.title : null, undo: r => r && r.done ? { label: 'Deshacer', run: () => toggleHabit(hb) } : null });
-  } catch { await quiet(loadAll()); render(); }
+    await act('h' + hb.id, async () => {
+      const r = await api.toggleHabit(hb.id);
+      // El servidor manda: si ha dado otra XP (tope del día), se corrige sin esperar a la recarga
+      if (r && r.done && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
+      return r;
+    }, { reload: false, before, ok: r => r && r.done ? '+' + r.xp + ' XP · ' + hb.title : null, undo: r => r && r.done ? { label: 'Deshacer', run: () => toggleHabit(hb) } : null });
+    refreshSoon();
+  } catch {
+    S.entries = snap.entries;
+    if (snap.day == null) delete S.days[t]; else S.days[t] = snap.day;
+    if (snap.areaXp) S.areaXp[hb.area_id] = snap.areaXp; else delete S.areaXp[hb.area_id];
+    render();
+    refreshSoon(400);
+  }
 }
 async function submitLog() {
   const text = ui.draft.trim();
   if (text.length < 3 || ui.busy.log) return;
+  // Mismo texto tras un fallo (p. ej. tiempo agotado) → mismo req_id: el servidor no da la XP dos veces
+  if (!ui.logReq || ui.logReq.text !== text) ui.logReq = { text, id: uid() };
+  const req_id = ui.logReq.id;
   try {
-    const r = await act('log', () => api.ia('registro', { text }), {
+    const r = await act('log', () => api.ia('registro', { text, req_id }), {
       ok: r => r.items.length ? '+' + r.items.reduce((a, x) => a + x.xp, 0) + ' XP registrados' : null,
       undo: r => r.items.length ? { label: 'Deshacer', run: () => act('undo', async () => { for (const x of r.items) await api.deleteEntry(x.id); ui.result = null; ui.draft = text; }, { ok: 'Registro deshecho' }).catch(() => {}) } : null
     });
     ui.result = r;
+    ui.logReq = null;
     if (r.items.length) { ui.draft = ''; store.del('p3678_draft'); }
     render();
   } catch (e) {
@@ -2386,13 +2530,69 @@ function openAreaMissions(areaId, sourceEl, cat = 'all') {
   ui.misCat = cat;
   goTab('misiones');
 }
-function goTab(t) {
+function goTab(t, fromHistory = false) {
+  if (!fromHistory && t !== ui.tab) {
+    // Subpantallas (misiones, perfil, ajustes) apilan una entrada; las pestañas del dock vuelven a la base
+    if (SUB_TABS.includes(t)) navPush({ tab: t });
+    else navUnwind(t);
+  }
   if ((t === 'perfil' || t === 'ajustes') && ui.tab !== 'perfil' && ui.tab !== 'ajustes') ui.prevTab = ui.tab;
-  ui.enter = ui.tab !== t && !ui.expandFrom; ui.tab = t; store.set('p3678_tab', t);
+  ui.enter = ui.tab !== t && !ui.expandFrom; ui.tab = t;
+  if (!SUB_TABS.includes(t)) store.set('p3678_tab', t);
   window.scrollTo(0, 0);
   render();
   if (t === 'liga' && S.leagueId) quiet(loadLeague().then(render));
 }
+
+// ─── Historial (botón Atrás de Android / navegador) ─────────────────────────
+// Cada hoja y cada subpantalla tiene su entrada; history.state = { d: profundidad, tab, sheet }.
+// Atrás cierra la hoja o vuelve a la pestaña anterior en vez de salir de la app.
+const SUB_TABS = ['misiones', 'perfil', 'ajustes'];
+let backPending = false, unwindTo = null;
+const navDepth = () => (history.state && history.state.d) || 0;
+function navPush(extra) {
+  if (backPending) return; // se repone al llegar el popstate
+  history.pushState({ d: navDepth() + 1, tab: ui.tab, ...extra }, '');
+}
+function navPop() {
+  if (history.state && history.state.sheet && !backPending) { backPending = true; history.back(); }
+}
+// Vuelve a la entrada base (profundidad 0) y la reetiqueta con la pestaña elegida
+function navUnwind(t) {
+  unwindTo = t;
+  if (backPending) return; // se completa en el popstate pendiente
+  if (navDepth() === 0) { history.replaceState({ d: 0, tab: t }, ''); unwindTo = null; return; }
+  backPending = true;
+  history.go(-navDepth());
+}
+// Botones «←» de la app: si hay entrada que consumir, se usa el propio historial
+function navBack(fallback) {
+  if (navDepth() > 0 && !backPending && !(history.state && history.state.sheet)) history.back();
+  else goTab(fallback);
+}
+window.addEventListener('popstate', e => {
+  const st = e.state || { d: 0 };
+  if (backPending) {
+    // Retroceso provocado por la propia app: no cambia la vista, solo cuadra el historial
+    backPending = false;
+    if (unwindTo) {
+      if (navDepth() > 0) { backPending = true; history.go(-navDepth()); return; }
+      history.replaceState({ d: 0, tab: unwindTo }, ''); unwindTo = null;
+    }
+    if (SUB_TABS.includes(ui.tab) && (history.state || {}).tab !== ui.tab) navPush({ tab: ui.tab });
+    if (ui.sheet && !(history.state && history.state.sheet)) navPush({ sheet: 1 });
+    return;
+  }
+  if (ui.sheet) {
+    // La contraseña nueva no se puede saltar: se repone la entrada
+    if (ui.sheet.type === 'password') { navPush({ sheet: 1 }); return; }
+    closeSheet(true);
+    if (!st.sheet && st.tab === ui.tab) return;
+  }
+  if (st.sheet) { history.back(); return; } // entrada de una hoja ya cerrada: se salta
+  const t = st.tab && (SUB_TABS.includes(st.tab) || TABS.some(x => x[0] === st.tab)) ? st.tab : 'progreso';
+  if (t !== ui.tab && S.loaded && S.me) goTab(t, true);
+});
 
 // ─── Render ──────────────────────────────────────────────────────────────────
 // El dock se construye una vez y luego solo se actualiza, para que el indicador pueda deslizarse
@@ -2447,9 +2647,10 @@ function render() {
     me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
     paintNav();
     // Paso de «pendiente» a «cumplido» hoy (con independencia de qué lo haya provocado): celebración visual
-    const met = mySeries().todayMet;
+    const ser0 = mySeries(), met = ser0.todayMet;
     if (met && ui.lastMet === false) markJust('daymet');
     ui.lastMet = met;
+    ui.lastRisk = streakRisk(ser0);
     nodes = ({ progreso: viewProgreso, ambitos: viewAmbitos, misiones: viewMisiones, hoy: viewHoy, liga: viewLiga, perfil: viewPerfil, ajustes: viewAjustes }[ui.tab] || viewProgreso)();
   }
   // Conserva el foco y el texto del campo activo entre renders
@@ -2513,18 +2714,39 @@ function hideSplash() {
     setTimeout(() => sp.remove(), 210);
   }, wait);
 }
-function onSessionLost() { S.loaded = false; S.me = null; render(); hideSplash(); }
+function onSessionLost() { dropCache(); S.loaded = false; S.me = null; render(); hideSplash(); }
+// Al arrancar, si el día sigue pendiente se abre en Hoy (una sola vez: no pisa la navegación posterior)
+let startTabDone = false;
+function pickStartTab() {
+  if (startTabDone || !S.me || !S.areas.length) return;
+  startTabDone = true;
+  if (ui.tab !== 'hoy' && !SUB_TABS.includes(ui.tab) && !mySeries().todayMet) {
+    ui.tab = 'hoy';
+    history.replaceState({ ...(history.state || {}), d: navDepth(), tab: 'hoy' }, '');
+  }
+}
 async function boot() {
   loadFonts();
-  render();
-  if (!api.hasSession()) { hideSplash(); return; }
+  if (!api.hasSession()) { render(); hideSplash(); return; }
+  // Pinta al instante lo último guardado y refresca en segundo plano
+  const cached = !S.loaded && readCache();
+  if (cached) {
+    applyData(cached.d);
+    pickStartTab();
+    render();
+    hideSplash();
+    if (S.leagueId) quiet(loadLeague().then(render));
+  } else render();
   try { await loadAll(); }
   catch (e) {
+    if (cached && api.hasSession()) { toast('Sin conexión: ves lo último guardado. ' + (e.message || ''), 'bad'); return; }
     document.getElementById('main').replaceChildren(h('div', { class: 'auth' }, emptyBox('No se ha podido cargar', e.message || ERR.red, btn('Reintentar', boot))));
     hideSplash();
     return;
   }
-  if (S.leagueId) quiet(loadLeague().then(render));
+  pickStartTab();
+  checkAchievements();
+  if (S.leagueId && !cached) quiet(loadLeague().then(render));
   render();
   hideSplash();
   const pending = sessionStorage.getItem('p3678_join');
@@ -2532,7 +2754,7 @@ async function boot() {
 }
 
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
-document.getElementById('go-me').addEventListener('click', () => goTab(ui.tab === 'perfil' ? (ui.prevTab || 'progreso') : 'perfil'));
+document.getElementById('go-me').addEventListener('click', () => ui.tab === 'ajustes' ? navBack('perfil') : goTab(ui.tab === 'perfil' ? (ui.prevTab || 'progreso') : 'perfil'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
 window.addEventListener('resize', () => placePill(true));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => placePill(true));
@@ -2540,18 +2762,33 @@ document.addEventListener('click', e => { if (e.target.closest('.seg button')) h
 window.addEventListener('online', paintSync);
 window.addEventListener('offline', paintSync);
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.installEvt = e; });
-// Al volver a la app tras un rato, se refrescan los datos (otro móvil, cambio de día, la liga)
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && S.loaded && Date.now() - ui.lastLoad > 30000) quiet(loadAll().then(() => S.leagueId ? loadLeague() : null).then(render));
-});
-setInterval(() => { if (document.visibilityState === 'visible' && ui.tab === 'liga' && S.leagueId) quiet(loadLeague().then(render)); }, 60000);
-// Cada 30 s: cuenta atrás hasta medianoche y, si ha cambiado el día, recarga (racha e índice nuevos)
+// Cada 30 s: cuenta atrás hasta medianoche, aviso de racha en riesgo a las 20:00 y, si ha cambiado
+// el día, recarga (racha e índice nuevos). Devuelve true si ya ha lanzado una recarga.
 let lastDay = dk();
-setInterval(() => {
+function tick() {
   const cd = document.getElementById('countdown');
   if (cd) cd.textContent = hm(minutesToMidnight());
-  if (dk() !== lastDay && S.loaded) { lastDay = dk(); quiet(loadAll().then(render)); }
-}, 30000);
+  if (dk() !== lastDay && S.loaded) { lastDay = dk(); quiet(loadAll().then(render)); return true; }
+  if (S.loaded && S.me && S.areas.length && streakRisk(mySeries()) !== ui.lastRisk) render();
+  return false;
+}
+// Los temporizadores solo corren con la app a la vista (ahorra batería y datos en segundo plano)
+let timers = [];
+function stopTimers() { timers.forEach(clearInterval); timers = []; }
+function startTimers() {
+  stopTimers();
+  timers = [
+    setInterval(tick, 30000),
+    setInterval(() => { if (ui.tab === 'liga' && S.leagueId) quiet(loadLeague().then(render)); }, 60000)
+  ];
+}
+// Al volver a la app tras un rato, se refrescan los datos (otro móvil, cambio de día, la liga)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { stopTimers(); return; }
+  startTimers();
+  if (!tick() && S.loaded && Date.now() - ui.lastLoad > 30000) quiet(loadAll().then(() => S.leagueId ? loadLeague() : null).then(render));
+});
+if (document.visibilityState === 'visible') startTimers();
 
 // Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
 const params = new URLSearchParams(location.search);
@@ -2568,10 +2805,18 @@ if (!DEMO && location.hash.includes('error_description')) {
 }
 ui.tab = store.get('p3678_tab', 'progreso');
 if (ui.tab === 'tu' || !TABS.some(t => t[0] === ui.tab)) ui.tab = 'progreso';
+// Entrada base del historial: todo lo que se abra encima (hojas, subpantallas) se cierra con Atrás
+history.replaceState({ d: 0, tab: ui.tab }, '');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadCtrl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl) location.reload(); });
+  // Nueva versión activa: se ofrece recargar en vez de hacerlo a mitad de lo que estés haciendo
+  let updateShown = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtrl || updateShown) return;
+    updateShown = true;
+    toast('Nueva versión disponible', null, { label: 'Actualizar', ico: 'sube', ms: 12000, run: () => location.reload() });
+  });
 }
 boot();
 })();

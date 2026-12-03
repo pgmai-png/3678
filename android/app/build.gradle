@@ -14,10 +14,11 @@ android {
 
     signingConfigs {
         release {
+            def ksPass = System.getenv('KEYSTORE_PASS') ?: (project.findProperty('KEYSTORE_PASS') ?: '')
             storeFile file('release.keystore')
-            storePassword 'p3678keystore'
+            storePassword ksPass
             keyAlias 'p3678'
-            keyPassword 'p3678keystore'
+            keyPassword ksPass
         }
     }
 
