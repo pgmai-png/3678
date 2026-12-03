@@ -2495,6 +2495,13 @@ function render() {
 }
 
 // ─── Arranque ────────────────────────────────────────────────────────────────
+function loadFonts() {
+  if (document.getElementById('gf-css')) return;
+  const l = document.createElement('link');
+  l.id = 'gf-css'; l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Martian+Mono:wght@400;500;600&display=swap';
+  document.head.appendChild(l);
+}
 function hideSplash() {
   const sp = document.getElementById('splash');
   if (!sp || sp.dataset.out) return;
@@ -2505,6 +2512,7 @@ function hideSplash() {
 }
 function onSessionLost() { S.loaded = false; S.me = null; render(); hideSplash(); }
 async function boot() {
+  loadFonts();
   render();
   if (!api.hasSession()) { hideSplash(); return; }
   try { await loadAll(); }
