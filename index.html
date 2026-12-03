@@ -18,9 +18,39 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Martian+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=29">
+<link rel="stylesheet" href="styles.css?v=30">
+<style>
+.splash{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(900px 520px at 50% -140px,rgba(67,97,255,.24),transparent 68%),#070A15;color:#F0F4FF;transition:opacity .24s cubic-bezier(.23,1,.32,1),transform .24s cubic-bezier(.23,1,.32,1)}
+.splash.out{opacity:0;transform:scale(1.025);pointer-events:none}
+.splash-logo{width:76px;height:76px;border-radius:22px;box-shadow:0 18px 44px -10px rgba(53,72,246,.55),0 0 0 1px rgba(138,168,255,.22)}
+.splash-word{font:800 28px/1 'Archivo',system-ui,sans-serif;letter-spacing:-.04em;display:inline-flex;align-items:baseline;gap:1px}
+.splash-word b{font-weight:800;font-size:.82em;background:linear-gradient(135deg,#5E7BFF,#58B8FF);-webkit-background-clip:text;background-clip:text;color:transparent}
+.splash-bar{width:136px;height:3px;border-radius:99px;background:rgba(138,168,255,.16);overflow:hidden;position:relative}
+.splash-bar i{position:absolute;inset:0 auto 0 0;width:46%;border-radius:99px;background:linear-gradient(90deg,#3548F6,#58B8FF);animation:sp-load 1.15s cubic-bezier(.4,0,.2,1) infinite}
+.splash-sub{font:500 10.5px/1 'Martian Mono',ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:#6C7AA3}
+@keyframes sp-load{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+@media (prefers-reduced-motion:reduce){.splash,.splash.out{transition:none;transform:none}.splash-bar i{animation:none;width:100%;opacity:.7}}
+</style>
 </head>
 <body>
+<div id="splash" class="splash" aria-hidden="true">
+  <svg class="splash-logo" viewBox="0 0 512 512" aria-hidden="true">
+    <defs>
+      <linearGradient id="sp-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141C42"/><stop offset="100%" stop-color="#070A19"/></linearGradient>
+      <linearGradient id="sp-cv" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#4A6BFF"/><stop offset="60%" stop-color="#58B8FF"/><stop offset="100%" stop-color="#FFFFFF"/></linearGradient>
+    </defs>
+    <rect width="512" height="512" rx="120" fill="url(#sp-bg)"/>
+    <rect x="8" y="8" width="496" height="496" rx="112" fill="none" stroke="#6F8FFF" stroke-opacity=".45" stroke-width="10"/>
+    <path d="M84 396C198 392 282 358 344 274C378 228 398 174 414 106" fill="none" stroke="url(#sp-cv)" stroke-width="32" stroke-linecap="round"/>
+    <circle cx="414" cy="106" r="24" fill="#FFFFFF"/>
+    <line x1="224" y1="102" x2="112" y2="254" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="126" cy="134" r="26" fill="none" stroke="#85C7FF" stroke-width="20"/>
+    <circle cx="212" cy="222" r="26" fill="none" stroke="#85C7FF" stroke-width="20"/>
+  </svg>
+  <span class="splash-word">3678<b>%</b></span>
+  <div class="splash-bar"><i></i></div>
+  <span class="splash-sub">1% cada día</span>
+</div>
 <a class="skip-link" href="#main">Ir al contenido</a>
 <div id="app">
   <header id="top" class="top" hidden>
@@ -53,6 +83,6 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <noscript>3678% necesita JavaScript.</noscript>
 <script src="config.js?v=2"></script>
-<script src="app.js?v=37"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

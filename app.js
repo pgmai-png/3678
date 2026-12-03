@@ -2495,17 +2495,27 @@ function render() {
 }
 
 // ─── Arranque ────────────────────────────────────────────────────────────────
-function onSessionLost() { S.loaded = false; S.me = null; render(); }
+function hideSplash() {
+  const sp = document.getElementById('splash');
+  if (!sp || sp.dataset.out) return;
+  sp.dataset.out = '1';
+  if (reduceMotion()) { sp.remove(); return; }
+  sp.classList.add('out');
+  setTimeout(() => sp.remove(), 260);
+}
+function onSessionLost() { S.loaded = false; S.me = null; render(); hideSplash(); }
 async function boot() {
   render();
-  if (!api.hasSession()) return;
+  if (!api.hasSession()) { hideSplash(); return; }
   try { await loadAll(); }
   catch (e) {
     document.getElementById('main').replaceChildren(h('div', { class: 'auth' }, emptyBox('No se ha podido cargar', e.message || ERR.red, btn('Reintentar', boot))));
+    hideSplash();
     return;
   }
   if (S.leagueId) quiet(loadLeague().then(render));
   render();
+  hideSplash();
   const pending = sessionStorage.getItem('p3678_join');
   if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
 }
