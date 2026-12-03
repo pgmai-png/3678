@@ -1557,22 +1557,20 @@ function viewProgreso() {
   const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
   const rem = Math.max(0, 365 - ser.dayN);
   const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
-
-  const total = totalXp();
-  const gi = levelInfo(total, 60);
-  const d = {
-    total, best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
-    maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
-    areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
-    missions: S.missions.filter(m => m.status === 'hecha').length
-  };
   const out = [];
 
-  // Hero del progreso
+  // Hero del progreso (tocar abre el detalle por día, semana, mes y año)
   const numEl = h('span');
   countUp(numEl, 'idx', ser.idx, pct);
   const yest = ser.list.length > 1 ? ser.list[ser.list.length - 2] : null;
-  out.push(h('section', { class: 'hero', 'aria-label': 'Tu progreso' },
+  out.push(h('section', {
+    class: 'hero hero-click',
+    tabindex: 0,
+    role: 'button',
+    'aria-label': 'Tu progreso: pulsa para ver el desglose por día, semana, mes y año',
+    onclick: e => { if (e.target.closest('button')) return; openSheet({ type: 'progress' }); },
+    onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openSheet({ type: 'progress' }); } }
+  },
     h('div', { class: 'hero-top' },
       h('span', { class: 'mono-label' }, 'Tu progreso · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : '')),
       h('button', { type: 'button', class: 'hero-info', onclick: () => openSheet({ type: 'how' }), 'aria-label': 'Cómo funciona el índice' }, 'Meta ' + pct(Math.pow(1.01, 365)) + '%', icon('info'))),
@@ -1590,32 +1588,6 @@ function viewProgreso() {
     h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
 
   out.push(yearCard(ser));
-
-  // Informe
-  const an = S.analysis;
-  const inf = h('section', { class: 'sec' }, secHead('Informe semanal'),
-    h('div', { class: 'card' },
-      h('p', { class: 'small muted' }, 'La IA revisa tus dos últimas semanas, detecta la habilidad que estás dejando de lado y te propone un foco.'),
-      btn(an ? 'Analizar de nuevo' : 'Analizar mi semana', () => act('inf', () => api.ia('informe', {})).catch(() => {}), { busy: ui.busy.inf, ico: 'chispa' })));
-  if (an && an.data) {
-    const x = an.data, neg = areaById(x.descuidadoId);
-    inf.append(h('div', { class: 'small faint', style: 'padding:0 2px' }, 'Último informe: ' + dateLabel(dk(new Date(an.created_at))) + ' ' + timeLabel(an.created_at)));
-    if (neg) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Más descuidado'), h('div', { class: 'card-head' }, aico(neg), h('span', { class: 'card-name' }, neg.name)), x.motivo ? h('p', { class: 'small' }, x.motivo) : null));
-    if (x.resumen) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Resumen'), h('p', null, x.resumen)));
-    if (x.prioridades && x.prioridades.length) inf.append(h('div', { class: 'card' }, h('span', { class: 'mono-label' }, 'Prioridades'),
-      x.prioridades.map(p => { const a = areaById(p.areaId); return a ? h('div', { class: 'fb' }, h('b', null, a.name), h('span', { class: 'muted' }, p.accion)) : null; })));
-    if (x.foco) inf.append(h('div', { class: 'notice info' }, h('b', null, 'Foco: '), x.foco));
-  }
-  out.push(inf);
-
-  // Logros
-  out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
-    h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test]) => {
-      const on = test(d);
-      return h('div', { 'aria-label': name + (on ? ', conseguido' : ', bloqueado') },
-        h('span', { class: on ? '' : 'off' }, s('svg', { viewBox: '0 0 30 30', 'aria-hidden': 'true' }, s('rect', { width: 30, height: 30, rx: 9, fill: color(c) }), s('g', { transform: 'translate(5 5) scale(.8333)', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: P[ic] })))),
-        h('b', null, name), h('span', null, desc));
-    }))));
   return out;
 }
 
@@ -1623,6 +1595,12 @@ function viewPerfil() {
   const ser = mySeries();
   const total = totalXp();
   const gi = levelInfo(total, 60);
+  const d = {
+    total, best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
+    maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
+    areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
+    missions: S.missions.filter(m => m.status === 'hecha').length
+  };
   const out = [];
   out.push(h('button', { type: 'button', class: 'back-btn', onclick: () => goTab(ui.prevTab || 'progreso') }, '← Volver'));
   out.push(h('div', { class: 'sec-head', style: 'align-items:flex-end' },
@@ -1639,11 +1617,21 @@ function viewPerfil() {
     h('div', { class: 'stat' }, h('b', null, ser.streak + (ser.streak === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Racha actual')),
     h('div', { class: 'stat' }, h('b', null, ser.best + (ser.best === 1 ? ' día' : ' días')), h('span', { class: 'mono-label' }, 'Mejor racha')),
     h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
+
+  // Logros en Perfil
+  out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
+    h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test]) => {
+      const on = test(d);
+      return h('div', { 'aria-label': name + (on ? ', conseguido' : ', bloqueado') },
+        h('span', { class: on ? '' : 'off' }, s('svg', { viewBox: '0 0 30 30', 'aria-hidden': 'true' }, s('rect', { width: 30, height: 30, rx: 9, fill: color(c) }), s('g', { transform: 'translate(5 5) scale(.8333)', fill: 'none', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s('path', { d: P[ic] })))),
+        h('b', null, name), h('span', null, desc));
+    }))));
+
   out.push(h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => goTab('ajustes') },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('ajustes')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { class: 'card-name' }, 'Ajustes'),
-      h('div', { class: 'small faint' }, 'Nombre, aspecto, meta diaria, recordatorio y cuenta')),
+      h('div', { class: 'small faint' }, 'Nombre, aspecto, recordatorio y cuenta')),
     h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›')));
   return out;
 }
@@ -1872,7 +1860,7 @@ function renderSheet() {
   const sh = ui.sheet;
   document.body.classList.toggle('sheet-open', !!sh);
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress };
   const content = builders[sh.type](sh);
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
   panel.addEventListener('keydown', e => {
@@ -2073,8 +2061,41 @@ function sheetSuggest(sh) {
     btn('Hecho', closeSheet, { cls: 'block ghost' })];
 }
 
+function periodGrowth(ser, fromDay) {
+  const pt = ser.list.find(p => p.k >= fromDay);
+  const base = pt ? (pt.prevIdx || 1) : ser.idx;
+  const ratio = base ? ser.idx / base : 1;
+  return { ratio, txt: pct(ratio) + '%' };
+}
+
+function sheetProgress() {
+  const ser = mySeries();
+  const t = dk();
+  const gDay = periodGrowth(ser, t);
+  const gWeek = periodGrowth(ser, weekStart(t));
+  const gMonth = periodGrowth(ser, monthOf(t) + '-01');
+  const gYear = periodGrowth(ser, t.slice(0, 4) + '-01-01');
+  const ch = indexChart(ser);
+  ch.classList.add('lg');
+  const stat = (lbl, g) => h('div', { class: 'stat' },
+    h('b', { class: g.ratio > 1.0005 ? 'up' : g.ratio < 0.9995 ? 'down' : '' }, g.txt),
+    h('span', { class: 'mono-label' }, lbl));
+  return [head('Tu evolución'),
+    h('div', { class: 'hero', style: 'padding:16px 16px 12px' },
+      h('div', { class: 'hero-top' }, h('span', { class: 'mono-label' }, 'Índice total · día ' + ser.dayN), h('span', { class: 'mono-label' }, ser.met + ' cumplidos')),
+      h('div', { class: 'hero-num num', style: 'font-size:clamp(44px,13vw,64px)' }, pct(ser.idx), h('small', null, '%')),
+      ch,
+      h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))),
+    h('div', { class: 'stats stats-4' },
+      stat('Hoy', gDay),
+      stat('Esta semana', gWeek),
+      stat('Este mes', gMonth),
+      stat('Este año', gYear)),
+    btn('Cerrar', closeSheet, { cls: 'block ghost' })];
+}
+
 // Mapa del año: empieza el día que te creaste la cuenta y cubre los 365 días hacia delante
-function buildYearGrid(ser, onSelect) {
+function buildYearGrid(ser, onSelect, { large = false, initialDay = null, openOnTap = false } = {}) {
   const t = dk();
   const byK = new Map(ser.list.map(p => [p.k, p]));
   const created = ser.list.length ? ser.list[0].k : t;
@@ -2084,12 +2105,13 @@ function buildYearGrid(ser, onSelect) {
   const endSun = addDays(endHorizon, 7 - isoDow(endHorizon));
   const cells = [], months = [];
   const readout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
+  const stepPx = large ? 19 : 13;
   let col = 0, todayCol = 0, lastM = '';
   for (let k = start; k <= endSun; k = addDays(k, 1)) {
     if (isoDow(k) === 1) {
       const mKey = monthOf(k);
       if (mKey !== lastM && (col === 0 || Number(k.slice(8)) <= 7)) {
-        months.push(h('span', { style: `left:${col * 13}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
+        months.push(h('span', { style: `left:${col * stepPx}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
         lastM = mKey;
       }
       col++;
@@ -2098,42 +2120,56 @@ function buildYearGrid(ser, onSelect) {
     const p = byK.get(k);
     let cls = k < created ? 'pre' : k > t ? 'fut' : 'pre';
     if (k >= created && k <= t && p) cls = p.st === 'met' ? (p.xp >= p.goal * 2 ? 'met3' : p.xp >= p.goal * 1.5 ? 'met2' : 'met') : p.st;
-    const cell = h('i', { class: cls, tabindex: 0, role: 'button', 'aria-label': dateLabel(k) + (p ? ` · ${p.xp} XP` : ''), title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') });
-    const pick = () => {
-      const was = cell.classList.contains('sel');
-      cells.forEach(c => c.classList.remove('sel'));
-      if (was) { readout.hidden = true; if (onSelect) onSelect(null, null); return; }
-      cell.classList.add('sel');
-      readout.replaceChildren(...dayReadoutText(k, p));
-      readout.hidden = false;
-      if (onSelect) onSelect(k, p);
-    };
-    cell.addEventListener('click', pick);
-    cell.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    if (initialDay === k) cls += ' sel';
+    const cell = h('i', { class: cls, title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') });
+    if (!openOnTap) {
+      cell.setAttribute('tabindex', '0');
+      cell.setAttribute('role', 'button');
+      cell.setAttribute('aria-label', dateLabel(k) + (p ? ` · ${p.xp} XP` : ''));
+      const pick = () => {
+        const was = cell.classList.contains('sel');
+        cells.forEach(c => c.classList.remove('sel'));
+        if (was) { readout.hidden = true; if (onSelect) onSelect(null, null); return; }
+        cell.classList.add('sel');
+        readout.replaceChildren(...dayReadoutText(k, p));
+        readout.hidden = false;
+        if (onSelect) onSelect(k, p);
+      };
+      cell.addEventListener('click', pick);
+      cell.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    } else {
+      cell.addEventListener('click', e => { e.stopPropagation(); openSheet({ type: 'year', day: k }); });
+    }
     cells.push(cell);
   }
-  const grid = h('div', { class: 'year-grid' }, cells);
-  const scroller = h('div', { class: 'year-scroll' }, h('div', { class: 'year-months' }, months), grid);
-  requestAnimationFrame(() => { scroller.scrollLeft = Math.max(0, (todayCol - 12) * 13); });
+  const grid = h('div', { class: 'year-grid' + (large ? ' lg' : '') }, cells);
+  const scroller = h('div', { class: 'year-scroll' }, h('div', { class: 'year-months' + (large ? ' lg' : ''), }, months), grid);
+  requestAnimationFrame(() => { scroller.scrollLeft = Math.max(0, (todayCol - (large ? 9 : 12)) * stepPx); });
   return { scroller, readout, created };
 }
 
 function yearCard(ser) {
-  const { scroller, readout } = buildYearGrid(ser);
+  const { scroller } = buildYearGrid(ser, null, { openOnTap: true });
   const best = Math.max(1, ...ser.list.map(p => p.idx));
-  return h('section', { class: 'card' },
+  return h('section', {
+    class: 'card year-card',
+    tabindex: 0,
+    role: 'button',
+    'aria-label': 'Tu año: pulsa para abrir el calendario completo',
+    onclick: () => openSheet({ type: 'year' }),
+    onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openSheet({ type: 'year' }); } }
+  },
     h('div', { class: 'card-head' },
       h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'),
-      h('span', { class: 'mono-label' }, ser.met + ' / 365'),
-      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'year' }) }, 'Abrir')),
+      h('span', { class: 'mono-label' }, ser.met + ' / 365')),
     h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} días · ${ser.frozen} comodines usados`),
     scroller,
-    readout,
     h('div', { class: 'strip-legend' }, h('span', { class: 'key' }, h('i', { class: 'y1' }), 'Cumplido', h('i', { class: 'y3' }), 'Doble', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado')));
 }
 
-function sheetYear() {
+function sheetYear(sh) {
   const ser = mySeries();
+  const initDay = sh && sh.day ? sh.day : dk();
   const detail = h('div', { class: 'fields' });
   const renderDay = (k, p) => {
     if (!k) { detail.replaceChildren(h('p', { class: 'small faint' }, 'Toca cualquier día del calendario para ver qué porcentaje subiste y qué hiciste ese día.')); return; }
@@ -2155,8 +2191,8 @@ function sheetYear() {
           }))
         : h('p', { class: 'small faint' }, p ? 'No hay registros guardados este día.' : 'Todavía no habías empezado o es un día futuro.'));
   };
-  const { scroller, readout, created } = buildYearGrid(ser, renderDay);
-  renderDay(dk(), ser.list.find(x => x.k === dk()));
+  const { scroller, readout, created } = buildYearGrid(ser, renderDay, { large: true, initialDay: initDay });
+  renderDay(initDay, ser.list.find(x => x.k === initDay));
   return [head('Tu año · desde ' + dateLabel(created)),
     h('p', { class: 'small muted' }, `${ser.met} días cumplidos · ${ser.miss} fallados · ${ser.frozen} comodines usados`),
     scroller,

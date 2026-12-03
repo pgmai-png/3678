@@ -579,3 +579,18 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 .reto-prog>span{font:600 11px var(--f-mono);color:var(--t2);white-space:nowrap}
 .week-pill{font:600 11px var(--f-mono);padding:2px 7px;border-radius:99px;background:var(--s2);border:1px solid var(--line);color:var(--t2)}
 .week-pill.met{background:var(--up-soft);border-color:color-mix(in srgb,var(--up) 28%,transparent);color:var(--up)}
+
+/* ─── v11: Progreso limpio + vistas ampliadas ─── */
+.hero-click,.year-card{cursor:pointer;transition:transform .18s var(--ease),border-color .18s var(--ease)}
+.hero-click:active,.year-card:active{transform:scale(0.99)}
+.chart.lg{height:172px}
+.year-grid.lg{grid-template-rows:repeat(7,16px);grid-auto-columns:16px;gap:3px}
+.year-grid.lg i{border-radius:3.5px}
+.year-months.lg{font-size:10.5px;height:16px}
+.stats.stats-3{grid-template-columns:repeat(3,1fr)}
+@media (hover:hover) and (pointer:fine){
+  .hero-click:hover,.year-card:hover{transform:translateY(-2px)}
+}
+@media (prefers-reduced-motion:reduce){
+  .hero-click,.year-card,.hero-click:hover,.year-card:hover,.hero-click:active,.year-card:active{transform:none!important;transition:none!important}
+}
