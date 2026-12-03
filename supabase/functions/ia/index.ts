@@ -321,6 +321,24 @@ async function habitos(db: Db, uid: string, areaId: string) {
   return { habits: list };
 }
 
+// Puntúa un hábito creado o editado por el usuario (5–40 XP según esfuerzo real)
+async function habito(db: Db, uid: string, areaId: string, title: string) {
+  const cleanTitle = cut(title, 60).trim();
+  if (cleanTitle.length < 2) throw new HttpError(400, "texto_corto");
+  const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
+  if (!area) throw new HttpError(400, "ambito_invalido");
+  const prompt =
+    `Eres el motor de puntuación de 3678%. El mínimo diario para sumar +1% es 50 XP (~1 hora de esfuerzo real).\n` +
+    `HABILIDAD: ${JSON.stringify({ nombre: area.name, objetivo: area.goal, contexto: area.context })}\n` +
+    `HÁBITO DIARIO/SEMANAL: ${JSON.stringify(cleanTitle)}\n\n` +
+    "Asigna una XP entera de 5 a 40 (múltiplo de 5 si encaja) según el esfuerzo real cada día que se haga: " +
+    "5 = gesto mínimo (5 min), 10-15 = 15-30 min, 20-25 = 45-60 min, 30-40 = sesión exigente de más de 1 h. No infles.\n" +
+    STYLE + '\nEsquema: {"xp":0,"motivo":""}';
+  const out = await askAI(prompt);
+  const xp = clamp(Math.round(Number(out.xp) || 10), 5, 40);
+  return { xp, motivo: cut(out.motivo, 200) };
+}
+
 async function informe(db: Db, uid: string) {
   const from = daysAgo(13);
   const [{ data: areas }, { data: entries }, { data: prof }] = await Promise.all([
@@ -384,10 +402,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? "");
-    if (!["registro", "misiones", "mision", "informe", "habitos"].includes(action)) throw new HttpError(400, "accion");
+    if (!["registro", "misiones", "mision", "informe", "habitos", "habito"].includes(action)) throw new HttpError(400, "accion");
     if (action === "registro" && cut(body.text, 600).trim().length < 3) throw new HttpError(400, "texto_corto");
-    if (action === "mision" && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
-    if ((action === "misiones" || action === "mision" || action === "habitos") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
+    if ((action === "mision" || action === "habito") && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
+    if ((action === "misiones" || action === "mision" || action === "habitos" || action === "habito") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
     const { data: ok, error } = await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS });
     if (error) throw new HttpError(500, "bd_error");
@@ -397,6 +415,7 @@ Deno.serve(async (req) => {
     if (action === "misiones") return json(await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? "")));
     if (action === "mision") return json(await mision(admin, user.id, String(body.area_id ?? ""), String(body.kind ?? "semanal"), String(body.title ?? ""), String(body.category ?? ""), !!body.pledge));
     if (action === "habitos") return json(await habitos(admin, user.id, String(body.area_id ?? "")));
+    if (action === "habito") return json(await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? "")));
     return json(await informe(admin, user.id));
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);

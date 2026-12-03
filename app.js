@@ -496,6 +496,13 @@ function demoApi() {
         }
         save(); return { items, nota: '' };
       }
+      if (action === 'habito') {
+        const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
+        const title = String(payload.title || '').trim();
+        if (title.length < 2) fail('texto_corto');
+        const xp = clamp(Math.round((10 + Math.min(title.length, 40) * 0.4) / 5) * 5, 5, 40);
+        return { xp, motivo: 'Modo demo: XP estimada.' };
+      }
       if (action === 'habitos') {
         const a = D.areas.find(x => x.id === payload.area_id); if (!a) fail('ambito_invalido');
         const n = a.name.toLowerCase();
@@ -1932,15 +1939,28 @@ function sheetHabit(sh) {
     h('button', { type: 'button', 'aria-label': n + ' veces por semana', 'aria-pressed': st.weekly === n ? 'true' : 'false', onclick: () => { st.weekly = n; renderSheet(); } }, n + '×')));
   const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
   const sel = h('select', { id: 'hb-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
-  const xv = h('span', { class: 'num' }, st.xp + ' XP');
-  const xr = h('input', { type: 'range', id: 'hb-xp', min: 5, max: 40, step: 5, value: st.xp, oninput: e => { st.xp = Number(e.target.value); xv.textContent = st.xp + ' XP'; } });
+  const submitHabit = () => {
+    const clean = st.title.trim();
+    if (clean.length < 2) return toast('Escribe el hábito');
+    sheetRun('hab', async () => {
+      let xp = x.xp || 15;
+      try {
+        const res = await api.ia('habito', { area_id: st.area, title: clean });
+        if (res && res.xp) xp = res.xp;
+      } catch (e) {
+        if (!(e instanceof AppError && /IA|límite|saturada|configurada/i.test(e.message))) throw e;
+      }
+      await api.saveHabit({ id: x.id, area_id: st.area, title: clean, xp, days: st.days, weekly_target: st.mode === 'flex' ? st.weekly : null });
+      return xp;
+    }, { ok: xp => (x.id ? 'Hábito guardado' : 'Hábito creado') + ' · +' + xp + ' XP' });
+  };
   return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
     h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Habilidad', sel, 'hb-area'),
       h('div', null, h('span', { class: 'label' }, 'Frecuencia · ' + (st.mode === 'flex' ? `${st.weekly}× por semana (cualquier día)` : daysLabel(st.days))), modeSeg,
         h('div', { style: 'margin-top:8px' }, st.mode === 'flex' ? flexPick : dayPick)),
-      h('div', null, h('label', { for: 'hb-xp' }, 'XP por día: ', xv), xr, h('p', { class: 'small faint', style: 'margin-top:6px' }, '5 un gesto de minutos · 15 media hora · 25-40 una hora o más de esfuerzo.'))),
+      h('p', { class: 'small faint' }, 'La IA asigna la XP justa de este hábito según el esfuerzo real (5–40 XP).')),
     h('div', { class: 'actions' },
-      btn(x.id ? 'Guardar' : 'Crear hábito', () => { if (!st.title.trim()) return toast('Escribe el hábito'); sheetRun('hab', () => api.saveHabit({ id: x.id, area_id: st.area, title: st.title.trim(), xp: st.xp, days: st.days, weekly_target: st.mode === 'flex' ? st.weekly : null })); }, { busy: ui.busy.hab }),
+      btn(x.id ? 'Guardar' : 'Crear hábito', submitHabit, { busy: ui.busy.hab, ico: 'chispa' }),
       x.id ? btn('Archivar', () => sheetRun('harch', () => api.archiveHabit(x.id)), { cls: 'line', busy: ui.busy.harch }) : null)];
 }
 
