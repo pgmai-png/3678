@@ -662,6 +662,7 @@ function computeSeries(dayMap, start, goal, today = dk(), penalties = null) {
   if (!start || start > today) start = today;
   if (diffDays(start, today) > 800) start = addDays(today, -800);
   for (let k = start; k <= today; k = addDays(k, 1)) {
+    const prevIdx = idx;
     const xp = dayMap[k] || 0;
     let st;
     const g = gf(k);
@@ -672,7 +673,7 @@ function computeSeries(dayMap, start, goal, today = dk(), penalties = null) {
     const pen = k < today && penalties ? (penalties[k] || 0) : 0;
     if (pen > 0) { idx *= Math.pow(0.99, pen); missedPledges += pen; }
     best = Math.max(best, streak);
-    list.push({ k, xp, st, idx, goal: g, pen });
+    list.push({ k, xp, st, idx, prevIdx, goal: g, pen });
   }
   const n = met + miss + frozen;
   const todayXp = dayMap[today] || 0;
@@ -697,10 +698,18 @@ function applyTheme(mode = ui.theme) {
 }
 applyTheme();
 
-const ST_LABEL = { met: 'Cumplido (+1%)', frozen: 'Salvado con comodín', miss: 'Fallado (−1%)', pending: 'En juego hoy', pre: 'Antes de empezar', fut: 'Próximamente' };
+const ST_LABEL = { met: 'Cumplido', frozen: 'Comodín', miss: 'Fallado', pending: 'En juego hoy', pre: 'Antes de empezar', fut: 'Próximamente' };
 function dayReadoutText(k, p) {
   if (!p) return [h('b', null, dateLabel(k)), h('span', null, k > dk() ? ST_LABEL.fut : ST_LABEL.pre)];
-  return [h('b', null, dateLabel(k) + ' · ' + p.xp + ' / ' + p.goal + ' XP'), h('span', { class: p.st === 'met' ? 'up' : p.st === 'miss' ? 'down' : '' }, ST_LABEL[p.st] || '')];
+  const diff = (p.idx - (p.prevIdx || 1)) * 100;
+  const diffTxt = Math.abs(diff) >= 0.05
+    ? (diff >= 0 ? '+' : '−') + (Math.abs(diff) >= 100 ? nf0.format(Math.abs(diff)) : nf1.format(Math.abs(diff))) + '% ese día'
+    : (p.st === 'frozen' ? '0,0% (comodín)' : ST_LABEL[p.st]);
+  const cls = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : '';
+  return [
+    h('b', null, dateLabel(k) + ' · ' + p.xp + ' / ' + p.goal + ' XP'),
+    h('span', { class: cls }, diffTxt + ' · total ' + pct(p.idx) + '%')
+  ];
 }
 
 const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
@@ -1853,7 +1862,7 @@ function renderSheet() {
   const sh = ui.sheet;
   document.body.classList.toggle('sheet-open', !!sh);
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear };
   const content = builders[sh.type](sh);
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, content);
   panel.addEventListener('keydown', e => {
@@ -2041,42 +2050,96 @@ function sheetSuggest(sh) {
     btn('Hecho', closeSheet, { cls: 'block ghost' })];
 }
 
-// Mapa del año: una casilla por día, como el 1,01^365 que da nombre a la app
-function yearCard(ser) {
+// Mapa del año: empieza el día que te creaste la cuenta y cubre los 365 días hacia delante
+function buildYearGrid(ser, onSelect) {
   const t = dk();
   const byK = new Map(ser.list.map(p => [p.k, p]));
-  const endSun = addDays(t, 7 - isoDow(t));
-  const start = addDays(endSun, -(53 * 7) + 1);
+  const created = ser.list.length ? ser.list[0].k : t;
+  const start = addDays(created, -(isoDow(created) - 1));
+  const endGoal = addDays(created, 364);
+  const endHorizon = endGoal > t ? endGoal : t;
+  const endSun = addDays(endHorizon, 7 - isoDow(endHorizon));
   const cells = [], months = [];
-  const yearReadout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
-  let col = 0;
+  const readout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
+  let col = 0, todayCol = 0, lastM = '';
   for (let k = start; k <= endSun; k = addDays(k, 1)) {
-    if (isoDow(k) === 1) { if (Number(k.slice(8)) <= 7) months.push(h('span', { style: `left:${col * 13}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3))); col++; }
+    if (isoDow(k) === 1) {
+      const mKey = monthOf(k);
+      if (mKey !== lastM && (col === 0 || Number(k.slice(8)) <= 7)) {
+        months.push(h('span', { style: `left:${col * 13}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
+        lastM = mKey;
+      }
+      col++;
+    }
+    if (k === t) todayCol = col;
     const p = byK.get(k);
-    let cls = 'pre';
-    if (k > t) cls = 'fut';
-    else if (p) cls = p.st === 'met' ? (p.xp >= p.goal * 2 ? 'met3' : p.xp >= p.goal * 1.5 ? 'met2' : 'met') : p.st;
-    const cell = h('i', { class: cls, title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') });
-    cell.addEventListener('click', () => {
+    let cls = k < created ? 'pre' : k > t ? 'fut' : 'pre';
+    if (k >= created && k <= t && p) cls = p.st === 'met' ? (p.xp >= p.goal * 2 ? 'met3' : p.xp >= p.goal * 1.5 ? 'met2' : 'met') : p.st;
+    const cell = h('i', { class: cls, tabindex: 0, role: 'button', 'aria-label': dateLabel(k) + (p ? ` · ${p.xp} XP` : ''), title: dateLabel(k) + (p ? ` · ${p.xp} XP` : '') });
+    const pick = () => {
       const was = cell.classList.contains('sel');
       cells.forEach(c => c.classList.remove('sel'));
-      if (was) { yearReadout.hidden = true; return; }
+      if (was) { readout.hidden = true; if (onSelect) onSelect(null, null); return; }
       cell.classList.add('sel');
-      yearReadout.replaceChildren(...dayReadoutText(k, p));
-      yearReadout.hidden = false;
-    });
+      readout.replaceChildren(...dayReadoutText(k, p));
+      readout.hidden = false;
+      if (onSelect) onSelect(k, p);
+    };
+    cell.addEventListener('click', pick);
+    cell.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     cells.push(cell);
   }
   const grid = h('div', { class: 'year-grid' }, cells);
   const scroller = h('div', { class: 'year-scroll' }, h('div', { class: 'year-months' }, months), grid);
-  requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
+  requestAnimationFrame(() => { scroller.scrollLeft = Math.max(0, (todayCol - 12) * 13); });
+  return { scroller, readout, created };
+}
+
+function yearCard(ser) {
+  const { scroller, readout } = buildYearGrid(ser);
   const best = Math.max(1, ...ser.list.map(p => p.idx));
   return h('section', { class: 'card' },
-    h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'), h('span', { class: 'mono-label' }, ser.met + ' / 365')),
+    h('div', { class: 'card-head' },
+      h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'),
+      h('span', { class: 'mono-label' }, ser.met + ' / 365'),
+      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'year' }) }, 'Abrir')),
     h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} días · ${ser.frozen} comodines usados`),
     scroller,
-    yearReadout,
+    readout,
     h('div', { class: 'strip-legend' }, h('span', { class: 'key' }, h('i', { class: 'y1' }), 'Cumplido', h('i', { class: 'y3' }), 'Doble', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado')));
+}
+
+function sheetYear() {
+  const ser = mySeries();
+  const detail = h('div', { class: 'fields' });
+  const renderDay = (k, p) => {
+    if (!k) { detail.replaceChildren(h('p', { class: 'small faint' }, 'Toca cualquier día del calendario para ver qué porcentaje subiste y qué hiciste ese día.')); return; }
+    const entries = S.entries.filter(e => e.day === k);
+    const diff = p ? (p.idx - (p.prevIdx || 1)) * 100 : 0;
+    const diffTxt = p ? ((diff >= 0 ? '+' : '−') + (Math.abs(diff) >= 100 ? nf0.format(Math.abs(diff)) : nf1.format(Math.abs(diff))) + '%') : '—';
+    detail.replaceChildren(
+      h('div', { class: 'stats stats-3' },
+        h('div', { class: 'stat' }, h('b', { class: diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : '' }, p ? diffTxt : '—'), h('span', { class: 'mono-label' }, 'Ese día')),
+        h('div', { class: 'stat' }, h('b', null, p ? pct(p.idx) + '%' : '—'), h('span', { class: 'mono-label' }, 'Progreso')),
+        h('div', { class: 'stat' }, h('b', null, p ? p.xp + ' XP' : '0 XP'), h('span', { class: 'mono-label' }, 'Meta ' + (p ? p.goal : DAY_GOAL)))),
+      entries.length
+        ? h('div', { class: 'list' }, entries.map(e => {
+            const a = areaById(e.area_id);
+            return h('div', { class: 'row' }, aico(a),
+              h('div', { class: 'row-body' }, h('div', { class: 'row-title', style: 'font-weight:500' }, e.text),
+                h('div', { class: 'row-meta' }, h('span', { class: 'kind' }, KIND[e.kind]), a ? h('span', null, a.name) : null)),
+              h('span', { class: 'row-xp up' }, '+' + e.xp));
+          }))
+        : h('p', { class: 'small faint' }, p ? 'No hay registros guardados este día.' : 'Todavía no habías empezado o es un día futuro.'));
+  };
+  const { scroller, readout, created } = buildYearGrid(ser, renderDay);
+  renderDay(dk(), ser.list.find(x => x.k === dk()));
+  return [head('Tu año · desde ' + dateLabel(created)),
+    h('p', { class: 'small muted' }, `${ser.met} días cumplidos · ${ser.miss} fallados · ${ser.frozen} comodines usados`),
+    scroller,
+    readout,
+    detail,
+    btn('Cerrar', closeSheet, { cls: 'block ghost' })];
 }
 
 function sheetConfirm(sh) {
