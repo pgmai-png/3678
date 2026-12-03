@@ -2507,8 +2507,11 @@ function hideSplash() {
   if (!sp || sp.dataset.out) return;
   sp.dataset.out = '1';
   if (reduceMotion()) { sp.remove(); return; }
-  sp.classList.add('out');
-  setTimeout(() => sp.remove(), 260);
+  const wait = Math.max(0, 650 - (performance.now ? performance.now() : 650));
+  setTimeout(() => {
+    sp.classList.add('out');
+    setTimeout(() => sp.remove(), 210);
+  }, wait);
 }
 function onSessionLost() { S.loaded = false; S.me = null; render(); hideSplash(); }
 async function boot() {
