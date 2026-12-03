@@ -2113,7 +2113,7 @@ function renderSheet() {
   document.body.classList.toggle('sheet-open', !!sh);
   clearTimeout(closeT);
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress, notif: sheetNotif };
   const content = builders[sh.type](sh);
   const handle = h('div', { class: 'handle', 'aria-hidden': 'true' });
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, handle, content);
@@ -2468,6 +2468,46 @@ function sheetConfirm(sh) {
   const okB = btn(sh.ok, () => sheetRun('cf', sh.run), { cls: sh.danger ? 'danger' : '', busy: ui.busy.cf, disabled: !!sh.require && st.typed.trim() !== sh.require });
   return [head(sh.title), h('p', { class: 'muted' }, sh.text), inp ? field('Escribe ' + sh.require, inp, 'cf-req') : null, h('div', { class: 'actions' }, btn('Cancelar', closeSheet, { cls: 'ghost' }), okB)];
 }
+function sheetNotif() {
+  const hour = S.me.remind_hour || 21;
+  const sel = h('select', { id: 'np-hour' },
+    Array.from({ length: 18 }, (_, i) => i + 6).map(v => h('option', { value: v, selected: v === hour ? 'selected' : null }, String(v).padStart(2, '0') + ':00')));
+  const dismiss = () => { store.set('p3678_notif_asked', '1'); closeSheet(); };
+  return h('div', { class: 'fields' },
+    h('div', { class: 'panel-head' },
+      h('h2', { class: 'panel-title', id: 'sheet-title' }, 'Activar avisos'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: dismiss }, icon('cerrar'))),
+    h('div', { style: 'display:flex;align-items:center;gap:12px' },
+      h('span', { class: 'aico lg', vars: { '--c': 'var(--accent)' } }, icon('reloj')),
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { class: 'card-name' }, 'No pierdas tu 1% diario'),
+        h('p', { class: 'small muted', style: 'margin-top:3px' }, 'Te avisaremos una vez al día si aún no has llegado a tu mínimo, y cuando un amigo te dé un toque en la liga.'))),
+    field('¿A qué hora te viene mejor?', sel, 'np-hour'),
+    h('div', { class: 'fields', style: 'gap:8px' },
+      btn('Permitir notificaciones', () => {
+        store.set('p3678_notif_asked', '1');
+        const chosen = Number(sel.value);
+        closeSheet();
+        enableReminder(chosen);
+      }, { cls: 'block', ico: 'reloj' }),
+      btn('Ahora no', dismiss, { cls: 'ghost block' })));
+}
+function maybeAskNotif() {
+  if (DEMO || !S.me || !S.areas.length || S.me.remind || ui.sheet) return;
+  if (store.get('p3678_notif_asked', '') === '1') return;
+  const apk = nativeApp();
+  if (!apk) {
+    if (isIOS() && !isStandalone()) return;
+    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) return;
+    if (Notification.permission !== 'default') return;
+  }
+  setTimeout(() => {
+    if (!ui.sheet && S.me && !S.me.remind && store.get('p3678_notif_asked', '') !== '1') {
+      store.set('p3678_notif_asked', '1');
+      openSheet({ type: 'notif' });
+    }
+  }, 950);
+}
 function sheetLevel(sh) {
   const num = h('div', { class: 'big num' });
   countUp(num, 'lvl' + sh.level, sh.level, v => Math.round(v), sh.level - 1);
@@ -2794,6 +2834,7 @@ async function boot() {
   syncPushSub();
   const pending = sessionStorage.getItem('p3678_join');
   if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
+  else maybeAskNotif();
 }
 
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
