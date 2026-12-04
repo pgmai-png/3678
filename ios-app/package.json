@@ -1,0 +1,17 @@
+{
+  "name": "p3678-ios",
+  "private": true,
+  "description": "App de iPhone de 3678%: la web empaquetada con Capacitor + compras de Apple (StoreKit 2).",
+  "scripts": {
+    "sync": "node scripts/copy-web.mjs && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2",
+    "@capacitor/local-notifications": "8.3.1",
+    "p3678-store": "file:plugins/p3678-store"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2"
+  }
+}

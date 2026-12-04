@@ -1,0 +1,8 @@
+{
+  "name": "p3678-store",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin propio de 3678% para compras de Apple (StoreKit 2).",
+  "capacitor": { "ios": { "src": "ios" } },
+  "files": ["ios/Sources", "Package.swift"]
+}

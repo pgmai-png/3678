@@ -88,6 +88,9 @@ const ERR = {
   sin_suscripcion: 'No hay ninguna suscripción que gestionar.',
   stripe_error: 'No se ha podido conectar con el sistema de pago. Inténtalo en un rato.',
   ya_pro: 'Ya eres Pro. Para cambiar de plan, entra en «Gestionar suscripción».',
+  otra_cuenta: 'Esta compra de Apple pertenece a otra cuenta de 3678%.',
+  compra_invalida: 'Apple no ha podido verificar la compra. Si se te ha cobrado, pulsa «Restaurar compras».',
+  apple_error: 'No se ha podido completar la compra con Apple. Inténtalo de nuevo.',
   limite_free_ambitos: 'En Gratis puedes tener 4 habilidades. Con Pro llegas a 12.',
   limite_free_retos: 'En Gratis puedes tener 5 retos activos. Con Pro llegas a 8.',
   limite_free_ligas: 'En Gratis puedes estar en 1 liga. Con Pro, en varias a la vez.',
@@ -331,7 +334,7 @@ function remoteApi() {
         rest('/leagues?select=*&order=created_at'),
         rest('/goal_changes?select=from_day,goal&order=from_day'),
         rest('/league_nudges?select=league_id,from_user,created_at&to_user=eq.' + u + '&day=eq.' + dk() + '&order=created_at.desc').catch(() => []),
-        rest('/subscriptions?select=plan,status,billing_interval,current_period_end&user_id=eq.' + u).catch(() => [])
+        rest('/subscriptions?select=plan,status,billing_interval,current_period_end,subscription_id,provider&user_id=eq.' + u).catch(() => [])
       ]);
       return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals, nudges, sub: (Array.isArray(sub) && sub[0]) || null };
     },
@@ -395,6 +398,7 @@ function remoteApi() {
     // Telemetría de embudo: silenciosa; si la migración 013 no está o falla la red, no pasa nada
     track: (name, props = {}) => sess && sess.access_token ? rpc('track_event', { p_name: name, p_props: props }).catch(() => {}) : Promise.resolve(),
     stripe: (action, extra = {}) => call('/functions/v1/stripe', { method: 'POST', body: { action, ...extra } }),
+    apple: (action, extra = {}) => call('/functions/v1/apple', { method: 'POST', body: { action, ...extra } }),
     claimReferral: ref => rpc('claim_referral', { p_ref: ref }),
     deleteAccount: async () => {
       // Cancelar en Stripe sin bloquear el borrado si falla, pero esperando un poco: al borrar la cuenta
@@ -2213,7 +2217,7 @@ function viewAjustes() {
       btn('Exportar datos', exportJson, { cls: 'ghost', ico: 'compartir' }),
       DEMO ? btn('Reiniciar demo', () => openSheet({ type: 'confirm', title: 'Reiniciar la demo', text: 'Se borran todos los datos de prueba de este navegador.', ok: 'Reiniciar', danger: true, run: async () => { api.reset(); S.me = null; await loadAll(); render(); } }), { cls: 'line' })
         : btn('Cerrar sesión', async () => { dropCache(); await api.signOut(); location.replace(location.pathname); }, { cls: 'line' }),
-      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); dropCache(); location.replace(location.pathname); } }), { cls: 'danger' })),
+      DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer.' + (S.sub && S.sub.provider === 'apple' && isPro() ? ' Tu suscripción de Apple NO se cancela sola: cancélala en Ajustes del iPhone > tu nombre > Suscripciones.' : '') + ' Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); dropCache(); location.replace(location.pathname); } }), { cls: 'danger' })),
     h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
       : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y la habilidad de tus registros.'),
@@ -2230,6 +2234,9 @@ const nativeApp = () => (window.AndroidApp && typeof window.AndroidApp.isNativeA
 // App de tienda (Google Play): las suscripciones digitales deben cobrarse con el sistema de la tienda,
 // así que aquí no se ofrece ni se enlaza la compra de Pro. Quien ya es Pro (pagó en la web) lo sigue siendo.
 const storeBuild = () => { const n = nativeApp(); return !!(n && typeof n.isStoreBuild === 'function' && n.isStoreBuild()); };
+// App de iPhone: Pro se compra con Apple (StoreKit). En Android (Play) no hay compra dentro de la app.
+const iap = () => { const n = nativeApp(); return n && n.iap && n.iap.available ? n.iap : null; };
+const noBuy = () => storeBuild() && !iap();
 const askNotifPerm = () => new Promise(res => {
   try {
     const p = Notification.requestPermission(r => res(r));
@@ -2617,12 +2624,12 @@ const PRO = { month: 4.99, year: 29.99, life: 79.99, trial: 7, aiFree: 4, aiPro:
 const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const proBadge = () => isPro() ? h('span', { class: 'pro-badge', 'aria-label': 'Pro' }, 'PRO') : null;
 function openPro(from, reason) {
-  if (storeBuild() && !isPro()) { track('pro_blocked_store', { from }); toast('Esta función estará disponible pronto en la app.'); return; }
+  if (noBuy() && !isPro()) { track('pro_blocked_store', { from }); toast('Esta función estará disponible pronto en la app.'); return; }
   track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year', reason: reason || from });
 }
 // Oferta automática: como mucho una al día, nunca a quien ya es Pro, y siempre con «Ahora no»
 function offerPro(reason, onSkip) {
-  if (isPro() || storeBuild() || store.get('p3678_pro_asked', '') === dk()) return false;
+  if (isPro() || noBuy() || store.get('p3678_pro_asked', '') === dk()) return false;
   store.set('p3678_pro_asked', dk());
   track('pro_view', { from: reason });
   openSheet({ type: 'pro', plan: 'year', reason, onSkip });
@@ -2630,12 +2637,12 @@ function offerPro(reason, onSkip) {
 }
 function proCard(from) {
   const pro = isPro();
-  if (storeBuild() && !pro) return null;
+  if (noBuy() && !pro) return null;
   return h('button', { type: 'button', class: 'card perfil-settings-btn pro-card', onclick: () => openPro(from) },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro', proBadge()),
-      h('div', { class: 'small faint' }, pro ? (storeBuild() ? 'Tu suscripción está activa' : payFailed() ? 'No hemos podido cobrar · Actualiza tu tarjeta' : 'Tu suscripción está activa · Gestionar') : (trialEligible() ? PRO.trial + ' días gratis en el plan anual · ' : '') + 'desde ' + eur(PRO.year / 12) + '/mes')),
+      h('div', { class: 'small faint' }, pro ? (storeBuild() && !(iap() && S.sub && S.sub.provider === 'apple') ? 'Tu suscripción está activa' : payFailed() ? 'No hemos podido cobrar · Actualiza tu tarjeta' : 'Tu suscripción está activa · Gestionar') : iap() ? 'Más IA, simulador de año y comodines extra' : (trialEligible() ? PRO.trial + ' días gratis en el plan anual · ' : '') + 'desde ' + eur(PRO.year / 12) + '/mes')),
     h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
 }
 // Abre Checkout o el portal de cliente. Sin claves de Stripe en el servidor: aviso suave, sin error rojo.
@@ -2655,15 +2662,8 @@ async function proGo(sh, action, plan) {
     if (ui.sheet === sh) renderSheet();
   }
 }
-function sheetPro(sh) {
-  const plan = sh.plan || 'year';
-  const pro = isPro();
-  const save = Math.round((1 - PRO.year / (PRO.month * 12)) * 100);
-  const opt = (k, title, price, per, note, trial) => h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', onclick: () => { sh.plan = k; renderSheet(); } },
-    h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per),
-    trial ? h('span', { class: 'pro-trial' }, trial) : null, note ? h('em', { class: 'pro-save' }, note) : null);
-  const feat = (ic, t, d) => h('div', { class: 'pro-feat' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(ic)), h('div', null, h('b', null, t), h('span', { class: 'small muted' }, d)));
-  const reason = {
+function proReason(r) {
+  return {
     ia_limit: 'Has usado tus ' + PRO.aiFree + ' análisis IA de hoy. Con Pro tienes ' + PRO.aiPro + ' al día.',
     racha7: '¡7 días de racha! Protégela con +2 comodines extra.',
     max_areas: 'En Gratis tienes hasta ' + PRO.areasFree + ' habilidades. Con Pro desbloqueas hasta ' + PRO.areasPro + '.',
@@ -2672,7 +2672,138 @@ function sheetPro(sh) {
     simulador: 'Simula en qué % acabarás el día 365 si subes tu constancia al 85%, 95% o 100%.',
     tema: 'Desbloquea los temas visuales exclusivos Esmeralda y Ámbar.',
     informe: 'Consigue tu informe semanal redactado por la IA con tus puntos fuertes y dónde mejorar.',
-  }[sh.reason];
+  }[r];
+}
+function proFeatureList() {
+  const feat = (ic, t, d) => h('div', { class: 'pro-feat' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(ic)), h('div', null, h('b', null, t), h('span', { class: 'small muted' }, d)));
+  return h('div', { class: 'pro-list' },
+    feat('chispa', PRO.aiPro + ' análisis IA/día + Informe semanal IA', 'Gratis: ' + PRO.aiFree + ' al día. Con Pro multiplicas tu límite ×7,5 y recibes análisis semanal.'),
+    feat('sube', 'Simulador de año «¿Y si...?»', 'Comprueba en vivo en qué % terminarías el día 365 al 85%, 95% o 100% de constancia.'),
+    feat('diana', 'Hasta ' + PRO.areasPro + ' habilidades, ' + PRO.habitsPro + ' retos y varias ligas', 'Gratis: ' + PRO.areasFree + ' habilidades, ' + PRO.habitsFree + ' retos y ' + PRO.leaguesFree + ' liga privada.'),
+    feat('copo', '+2 comodines extra para tu racha', 'Dos días de margen adicional para no romper rachas largas.'),
+    feat('compartir', 'Temas exclusivos, insignia PRO y PNG limpio', 'Colores Esmeralda/Ámbar, insignia en Liga y tarjetas sin marca de agua.'));
+}
+
+// ─── Pro con compras de Apple (app de iPhone) ────────────────────────────────
+// Apple exige: precio y periodo visibles, renovación automática explicada, enlaces a términos y privacidad,
+// y «Restaurar compras». La compra solo se confirma (finish) cuando el servidor ha verificado la firma.
+const APPLE_IDS = { month: 'com.p3678.app.pro.mensual', year: 'com.p3678.app.pro.anual' };
+const APPLE_EULA = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const PRIVACY_URL = 'https://pgmai-png.github.io/3678/privacidad.html';
+function loadAppleProducts(sh) {
+  if (ui.appleProducts || ui.appleLoading) return;
+  ui.appleLoading = true;
+  iap().getProducts([APPLE_IDS.month, APPLE_IDS.year])
+    .then(list => { ui.appleProducts = list || []; })
+    .catch(() => { ui.appleProducts = []; })
+    .then(() => { ui.appleLoading = false; if (ui.sheet === sh) renderSheet(); });
+}
+async function appleSync(tx) {
+  if (!tx || !tx.jws) return null;
+  const res = await api.apple('verify', { jws: tx.jws });
+  // Solo se cierra la transacción en Apple cuando el servidor ya ha dado (o confirmado) Pro
+  if (res && res.ok) await iap().finish(tx.transactionId).catch(() => {});
+  return res;
+}
+async function applePurchase(sh, productId) {
+  if (ui.busy.pro) return;
+  ui.busy.pro = true; renderSheet();
+  try {
+    if (!S.me || !S.me.id) throw new AppError('Inicia sesión para comprar.');
+    track('pro_cta', { plan: productId, store: 'apple' });
+    const r = await iap().purchase(productId, S.me.id);
+    if (!r || r.cancelled) return;
+    if (r.pending) { toast('Compra pendiente de aprobación. Pro se activará solo cuando Apple la confirme.'); return; }
+    await appleSync(r);
+    await loadAll(); render();
+    if (isPro()) { haptic('success'); track('pro_active', { store: 'apple' }); toast('¡Ya eres Pro! Gracias por apoyar 3678%.', 'good'); }
+    else toast(ERR.compra_invalida);
+  } catch (e) {
+    toast(e instanceof AppError ? e.message : ERR.apple_error);
+  } finally {
+    ui.busy.pro = false;
+    if (ui.sheet === sh) renderSheet();
+  }
+}
+async function appleRestore(sh) {
+  if (ui.busy.pro) return;
+  ui.busy.pro = true; renderSheet();
+  try {
+    const list = await iap().restore();
+    for (const t of list) await appleSync(t).catch(() => null);
+    await loadAll(); render();
+    toast(isPro() ? 'Compras restauradas: eres Pro.' : 'No hay ninguna suscripción activa con esta cuenta de Apple.');
+  } catch { toast(ERR.apple_error); }
+  finally { ui.busy.pro = false; if (ui.sheet === sh) renderSheet(); }
+}
+// Al abrir la app de iPhone: reenvía al servidor lo vigente y lo pendiente (renovaciones, compras a medias)
+let appleBooted = false;
+function appleBootSync() {
+  const a = iap();
+  if (!a || DEMO || !api.hasSession() || appleBooted) return;
+  appleBooted = true;
+  a.onTransaction(t => appleSync(t).then(() => quiet(loadAll().then(render))).catch(() => {}));
+  a.entitlements()
+    .then(list => Promise.all(list.map(t => appleSync(t).catch(() => null))))
+    .then(res => { if (res.some(r => r && r.changed)) quiet(loadAll().then(render)); })
+    .catch(() => {});
+}
+function sheetProApple(sh) {
+  const pro = isPro();
+  const plan = sh.plan === 'month' ? 'month' : 'year';
+  const products = ui.appleProducts;
+  if (!products) loadAppleProducts(sh);
+  const byKey = k => (products || []).find(p => p.id === APPLE_IDS[k]);
+  const trialOf = p => p && p.introEligible && p.introFree && p.introDays ? p.introDays + ' días gratis' : null;
+  const per = k => k === 'year' ? 'al año' : 'al mes';
+  const opt = (k, title) => {
+    const p = byKey(k);
+    return h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', disabled: !p, onclick: () => { sh.plan = k; renderSheet(); } },
+      h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, p ? p.displayPrice : '…'), h('span', { class: 'small faint' }, per(k)),
+      trialOf(p) ? h('span', { class: 'pro-trial' }, trialOf(p)) : null);
+  };
+  const appleSub = S.sub && S.sub.provider === 'apple';
+  const end = S.sub && S.sub.current_period_end ? dateLabel(dk(new Date(S.sub.current_period_end))) : '';
+  let cta;
+  if (pro) {
+    cta = appleSub
+      ? btn('Gestionar suscripción', () => iap().manage().catch(() => {}), { cls: 'block', ico: 'ajustes' })
+      : h('p', { class: 'small muted', style: 'text-align:center' }, 'Tu Pro se contrató en la web de 3678% y se gestiona allí, con la misma cuenta.');
+  } else if (!products) {
+    cta = btn('Cargando planes…', null, { cls: 'block', busy: true });
+  } else if (!products.length) {
+    cta = h('div', { class: 'notice info', role: 'status' }, 'No se han podido cargar los planes de Apple. Comprueba la conexión e inténtalo más tarde.');
+  } else {
+    const p = byKey(plan);
+    cta = btn(trialOf(p) ? 'Probar ' + trialOf(p) : 'Suscribirme por ' + (p ? p.displayPrice : '') + ' ' + per(plan),
+      () => p && applePurchase(sh, p.id), { cls: 'block', ico: 'chispa', busy: ui.busy.pro, disabled: !p });
+  }
+  const reason = proReason(sh.reason);
+  return [head('3678% Pro'),
+    reason && !pro ? h('div', { class: 'pro-reason' }, reason) : null,
+    h('div', { class: 'pro-hero' },
+      h('span', { class: 'mono-label' }, pro ? 'Eres Pro' : 'Para quien va en serio con su 1%'),
+      h('p', { class: 'pro-lead' }, pro ? 'Gracias por apoyar 3678%.' + (end ? ' Próxima renovación: ' + end + '.' : '') : 'Más IA y más margen para tu racha. Lo que ya usas sigue siendo gratis.')),
+    proFeatureList(),
+    pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' }, opt('month', 'Mensual'), opt('year', 'Anual')),
+    cta,
+    pro ? null : btn('Restaurar compras', () => appleRestore(sh), { cls: 'block ghost', busy: ui.busy.pro }),
+    sh.reason && !pro ? btn('Ahora no', () => { if (sh.onSkip) sh.onSkip(); else closeSheet(); }, { cls: 'block ghost' }) : null,
+    h('p', { class: 'small faint', style: 'text-align:center' },
+      'Suscripción con renovación automática. Se cobra a tu cuenta de Apple al confirmar y se renueva al mismo precio salvo que la canceles al menos 24 horas antes del final del periodo. Gestiónala o cancélala en Ajustes > tu nombre > Suscripciones. ',
+      h('a', { href: APPLE_EULA, target: '_blank', rel: 'noopener' }, 'Términos de uso'), ' · ',
+      h('a', { href: PRIVACY_URL, target: '_blank', rel: 'noopener' }, 'Privacidad'))];
+}
+
+function sheetPro(sh) {
+  if (iap()) return sheetProApple(sh);
+  const plan = sh.plan || 'year';
+  const pro = isPro();
+  const save = Math.round((1 - PRO.year / (PRO.month * 12)) * 100);
+  const opt = (k, title, price, per, note, trial) => h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', onclick: () => { sh.plan = k; renderSheet(); } },
+    h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per),
+    trial ? h('span', { class: 'pro-trial' }, trial) : null, note ? h('em', { class: 'pro-save' }, note) : null);
+  const reason = proReason(sh.reason);
   const failed = pro && payFailed() && !storeBuild() ? h('div', { class: 'notice bad', role: 'status' }, h('b', null, 'No hemos podido cobrar tu renovación.'),
     h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Stripe lo reintentará unos días y mientras tanto sigues siendo Pro. Actualiza tu tarjeta en «Gestionar suscripción» para no perderlo.')) : null;
   const soon = sh.soon ? h('div', { class: 'notice info', role: 'status' }, h('b', null, 'Pagos activándose muy pronto.'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Aún no se puede contratar Pro. Mientras tanto, todo lo demás sigue gratis.')) : null;
@@ -2700,12 +2831,7 @@ function sheetPro(sh) {
       h('p', { class: 'pro-lead' }, pro
         ? (S.sub && S.sub.status === 'trialing' ? 'Estás en la prueba gratuita' + (end ? ' hasta el ' + end : '') + '.' : 'Gracias por apoyar 3678%.' + (end ? ' Próxima renovación: ' + end + '.' : ''))
         : 'Más IA y más margen para tu racha. Lo que ya usas sigue siendo gratis.')),
-    h('div', { class: 'pro-list' },
-      feat('chispa', PRO.aiPro + ' análisis IA/día + Informe semanal IA', 'Gratis: ' + PRO.aiFree + ' al día. Con Pro multiplicas tu límite ×7,5 y recibes análisis semanal.'),
-      feat('sube', 'Simulador de año «¿Y si...?»', 'Comprueba en vivo en qué % terminarías el día 365 al 85%, 95% o 100% de constancia.'),
-      feat('diana', 'Hasta ' + PRO.areasPro + ' habilidades, ' + PRO.habitsPro + ' retos y varias ligas', 'Gratis: ' + PRO.areasFree + ' habilidades, ' + PRO.habitsFree + ' retos y ' + PRO.leaguesFree + ' liga privada.'),
-      feat('copo', '+2 comodines extra para tu racha', 'Dos días de margen adicional para no romper rachas largas.'),
-      feat('compartir', 'Temas exclusivos, insignia PRO y PNG limpio', 'Colores Esmeralda/Ámbar, insignia en Liga y tarjetas sin marca de agua.')),
+    proFeatureList(),
     pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
       opt('month', 'Mensual', eur(PRO.month), 'al mes'),
       opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', trialEligible() ? PRO.trial + ' días gratis' : null),
@@ -3826,7 +3952,7 @@ function render() {
     me.classList.toggle('on', inPerfil);
     me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
     const pro = isPro(), pill = document.getElementById('go-pro');
-    pill.hidden = storeBuild() && !pro; pill.textContent = pro ? 'PRO' : 'Pro';
+    pill.hidden = noBuy() && !pro; pill.textContent = pro ? 'PRO' : 'Pro';
     pill.classList.toggle('is-pro', pro);
     pill.setAttribute('aria-label', pro ? 'Tu suscripción 3678% Pro' : 'Ver 3678% Pro');
     if (!pro && PRO_THEMES.some(t => t[0] === ui.theme)) applyTheme('auto');
@@ -3935,6 +4061,7 @@ async function boot() {
   render();
   hideSplash();
   syncPushSub();
+  appleBootSync();
   if (!opened) {
     opened = true;
     track('app_open', { standalone: isStandalone(), apk: !!nativeApp(), cached: !!cached });

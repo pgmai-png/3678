@@ -1,0 +1,15 @@
+{
+  "appId": "com.p3678.app",
+  "appName": "3678%",
+  "webDir": "www",
+  "backgroundColor": "#070A15",
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#7C8CFF"
+    }
+  }
+}

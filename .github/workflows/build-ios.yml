@@ -1,0 +1,47 @@
+name: Build iOS (comprobar que compila)
+
+# Compila la app de iPhone en un Mac de GitHub, sin firmar, para el simulador.
+# Sirve para comprobar que el proyecto (Capacitor + plugin de compras StoreKit 2) compila sin tener un Mac.
+# Para subir al App Store hace falta firmar con la cuenta de Apple (ver store/app-store.md).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ios-app/**"
+      - ".github/workflows/build-ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Elegir el Xcode más reciente del Mac
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Usando $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Copiar la web y sincronizar el proyecto
+        working-directory: ios-app
+        run: |
+          npm ci --no-audit --no-fund
+          npm run sync
+
+      - name: Compilar para el simulador (sin firmar)
+        working-directory: ios-app/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+          echo "Compilación de iOS correcta" >> "$GITHUB_STEP_SUMMARY"

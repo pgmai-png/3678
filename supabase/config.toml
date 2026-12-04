@@ -29,3 +29,7 @@ verify_jwt = false
 # Stripe no envía JWT en el webhook: lo protege la firma (STRIPE_WEBHOOK_SECRET)
 [functions.stripe]
 verify_jwt = false
+
+# Apple no envía JWT en sus notificaciones: lo protege la firma de Apple
+[functions.apple]
+verify_jwt = false
