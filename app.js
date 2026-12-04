@@ -2016,6 +2016,42 @@ function checkAchievements(delay = 0) {
     toast('Logro desbloqueado · ' + fresh.join(' · '), 'good ach-toast');
   }, delay);
 }
+function simCard(ser) {
+  const pro = isPro();
+  const rem = Math.max(0, 365 - ser.dayN);
+  const curRate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
+  const simFor = r => ser.idx * Math.pow(1.01, r * rem) * Math.pow(0.99, (1 - r) * rem);
+  const baseProj = simFor(curRate);
+  if (!pro) {
+    const p90 = simFor(0.9);
+    return h('section', { class: 'card' },
+      h('div', { class: 'card-head' },
+        h('span', { class: 'card-name', style: 'flex:1' }, 'Simulador «¿Y si...?»', h('span', { class: 'pro-badge pro-lock', style: 'margin-left:6px' }, 'PRO')),
+        h('span', { class: 'mono-label' }, 'Día 365')),
+      h('p', { class: 'small muted' }, 'Si subes al ', h('b', null, '90% de constancia'), ', acabarías el año en ', h('b', { class: 'up num' }, pct(p90) + '%'), ' (vs ', pct(baseProj) + '% actual).'),
+      btn('Simular otros escenarios', () => openPro('simulador'), { cls: 'sm ghost block', ico: 'sube' }));
+  }
+  const opts = [
+    ['cur', 'Actual (' + Math.round(curRate * 100) + '%)', curRate],
+    ['85', '85%', 0.85],
+    ['95', '95%', 0.95],
+    ['100', '100%', 1],
+  ];
+  const selKey = ui.simRate || '95';
+  const picked = opts.find(o => o[0] === selKey) || opts[2];
+  const targetIdx = simFor(picked[2]);
+  const diffPts = Math.round((targetIdx - baseProj) * 100);
+  const diffTxt = (diffPts >= 0 ? '+' : '−') + nf0.format(Math.abs(diffPts)) + '%';
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' },
+      h('span', { class: 'card-name', style: 'flex:1' }, 'Simulador «¿Y si...?»', proBadge()),
+      h('span', { class: 'mono-label' }, rem + ' días restantes')),
+    h('div', { class: 'tags', role: 'group', 'aria-label': 'Escenario de constancia' },
+      opts.map(([k, lbl]) => h('button', { type: 'button', 'aria-pressed': selKey === k ? 'true' : 'false', onclick: () => { ui.simRate = k; render(); } }, lbl))),
+    h('div', { class: 'stats' },
+      h('div', { class: 'stat' }, h('b', { class: 'up num' }, pct(targetIdx) + '%'), h('span', { class: 'mono-label' }, 'Proyección día 365')),
+      h('div', { class: 'stat' }, h('b', { class: diffPts >= 0 ? 'up num' : 'down num' }, diffTxt), h('span', { class: 'mono-label' }, 'Vs tu ritmo actual'))));
+}
 function viewProgreso() {
   const ser = mySeries();
   const goal = ser.todayGoal;
@@ -2058,6 +2094,7 @@ function viewProgreso() {
       h('button', { type: 'button', class: 'hero-share', onclick: () => shareCard('progreso'), 'aria-label': 'Compartir mi progreso como imagen' }, icon('compartir'), 'Compartir'))));
 
   out.push(yearCard(ser));
+  out.push(simCard(ser));
   out.push(informeCard(true));
   return out;
 }
@@ -2562,11 +2599,11 @@ async function shareCard(kind, data) {
 
 // ─── 3678% Pro (Stripe vía Edge Function «stripe») ───────────────────────────
 // Solo se anuncian ventajas que existen de verdad: cuota IA 30/día (servidor), informe semanal,
-// +2 comodines (webhook → bonus_freezes), insignia y tarjetas sin marca de agua.
-const PRO = { month: 4.99, year: 29.99, life: 79.99, trial: 7, aiFree: 10, aiPro: 30 };
+// simulador de año, límites ampliados, +2 comodines, insignia, temas y tarjetas sin marca de agua.
+const PRO = { month: 4.99, year: 29.99, life: 79.99, trial: 7, aiFree: 4, aiPro: 30, areasFree: 4, areasPro: 12, habitsFree: 5, habitsPro: 8, leaguesFree: 1 };
 const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const proBadge = () => isPro() ? h('span', { class: 'pro-badge', 'aria-label': 'Pro' }, 'PRO') : null;
-function openPro(from) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year' }); }
+function openPro(from, reason) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year', reason: reason || from }); }
 // Oferta automática: como mucho una al día, nunca a quien ya es Pro, y siempre con «Ahora no»
 function offerPro(reason, onSkip) {
   if (isPro() || store.get('p3678_pro_asked', '') === dk()) return false;
@@ -2609,7 +2646,16 @@ function sheetPro(sh) {
     h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per),
     trial ? h('span', { class: 'pro-trial' }, trial) : null, note ? h('em', { class: 'pro-save' }, note) : null);
   const feat = (ic, t, d) => h('div', { class: 'pro-feat' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(ic)), h('div', null, h('b', null, t), h('span', { class: 'small muted' }, d)));
-  const reason = { ia_limit: 'Has usado tus ' + PRO.aiFree + ' análisis IA de hoy. Con Pro tienes ' + PRO.aiPro + ' al día.', racha7: '¡7 días de racha! Protégela con 2 comodines extra.' }[sh.reason];
+  const reason = {
+    ia_limit: 'Has usado tus ' + PRO.aiFree + ' análisis IA de hoy. Con Pro tienes ' + PRO.aiPro + ' al día.',
+    racha7: '¡7 días de racha! Protégela con +2 comodines extra.',
+    max_areas: 'En Gratis tienes hasta ' + PRO.areasFree + ' habilidades. Con Pro desbloqueas hasta ' + PRO.areasPro + '.',
+    max_retos: 'En Gratis tienes hasta ' + PRO.habitsFree + ' retos activos. Con Pro subes a ' + PRO.habitsPro + '.',
+    multi_liga: 'En Gratis puedes competir en ' + PRO.leaguesFree + ' liga. Con Pro puedes estar en varias a la vez.',
+    simulador: 'Simula en qué % acabarás el día 365 si subes tu constancia al 85%, 95% o 100%.',
+    tema: 'Desbloquea los temas visuales exclusivos Esmeralda y Ámbar.',
+    informe: 'Consigue tu informe semanal redactado por la IA con tus puntos fuertes y dónde mejorar.',
+  }[sh.reason];
   const soon = sh.soon ? h('div', { class: 'notice info', role: 'status' }, h('b', null, 'Pagos activándose muy pronto.'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Aún no se puede contratar Pro. Mientras tanto, todo lo demás sigue gratis.')) : null;
   let cta;
   if (DEMO) {
@@ -2634,10 +2680,11 @@ function sheetPro(sh) {
         ? (S.sub && S.sub.status === 'trialing' ? 'Estás en la prueba gratuita' + (end ? ' hasta el ' + end : '') + '.' : 'Gracias por apoyar 3678%.' + (end ? ' Próxima renovación: ' + end + '.' : ''))
         : 'Más IA y más margen para tu racha. Lo que ya usas sigue siendo gratis.')),
     h('div', { class: 'pro-list' },
-      feat('chispa', PRO.aiPro + ' análisis IA al día + Informe semanal IA', 'Free: ' + PRO.aiFree + ' al día. Con Pro, además, un informe de tu semana redactado por la IA.'),
-      feat('copo', '+2 comodines', 'Dos días de margen extra para que un mal día no rompa tu racha.'),
-      feat('trofeo', 'Insignia Pro', 'Visible en tu Perfil y en la Liga.'),
-      feat('compartir', 'Tarjetas sin marca de agua', 'Comparte tu progreso en PNG limpio.')),
+      feat('chispa', PRO.aiPro + ' análisis IA/día + Informe semanal IA', 'Gratis: ' + PRO.aiFree + ' al día. Con Pro multiplicas tu límite ×7,5 y recibes análisis semanal.'),
+      feat('sube', 'Simulador de año «¿Y si...?»', 'Comprueba en vivo en qué % terminarías el día 365 al 85%, 95% o 100% de constancia.'),
+      feat('diana', 'Hasta ' + PRO.areasPro + ' habilidades, ' + PRO.habitsPro + ' retos y varias ligas', 'Gratis: ' + PRO.areasFree + ' habilidades, ' + PRO.habitsFree + ' retos y ' + PRO.leaguesFree + ' liga privada.'),
+      feat('copo', '+2 comodines extra para tu racha', 'Dos días de margen adicional para no romper rachas largas.'),
+      feat('compartir', 'Temas exclusivos, insignia PRO y PNG limpio', 'Colores Esmeralda/Ámbar, insignia en Liga y tarjetas sin marca de agua.')),
     pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
       opt('month', 'Mensual', eur(PRO.month), 'al mes'),
       opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', PRO.trial + ' días gratis'),
@@ -2993,6 +3040,11 @@ function viewOnboarding() {
 let lastFocus = null, closeT = 0, flingNext = false;
 const SHEET_OUT_MS = 180;
 function openSheet(sh) {
+  if (!isPro()) {
+    if (sh.type === 'area' && !sh.area && S.areas.length >= PRO.areasFree) { openPro('max_areas'); return; }
+    if (sh.type === 'habit' && !sh.habit && S.habits.length >= PRO.habitsFree) { openPro('max_retos'); return; }
+    if (sh.type === 'league-add' && S.leagues.length >= PRO.leaguesFree) { openPro('multi_liga'); return; }
+  }
   if (!ui.sheet) { lastFocus = document.activeElement; navPush({ sheet: 1 }); }
   ui.sheet = sh; renderSheet();
 }

@@ -10,7 +10,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const FREE_AI_CALLS = 10; // Free generoso para viralidad sin quemar margen
+const FREE_AI_CALLS = 4;  // Free suficiente para uso diario; Pro sube a 30/día
 const PRO_AI_CALLS = 30;  // 3678% Pro
 const DISCOVER_TIMEOUT_MS = 6000;
 const CALL_TIMEOUT_MS = 16000;
