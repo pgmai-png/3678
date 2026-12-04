@@ -129,6 +129,20 @@ Precios en la app: 4,99 €/mes · 29,99 €/año (7 días gratis, solo la prime
 de desistimiento de 14 días; revísalos con tu gestor o abogado. Stripe exige también un correo de soporte y una
 política de reembolsos visibles.
 
+## Google Play (Android)
+
+La app de Android (`android/`) muestra la web dentro de una WebView y añade el recordatorio nativo.
+Ficha, formularios y gráficos listos en [`store/google-play.md`](store/google-play.md).
+
+1. **Clave de subida, una sola vez**: `python tools/crear-clave-android.py`. Pide una contraseña oculta, guarda
+   la clave en `Documentos/3678-firma-android/upload.p12` y crea los secretos `KEYSTORE_B64` y `KEYSTORE_PASS`
+   en GitHub. Guarda el archivo y la contraseña en tu gestor: sin ellos no podrás actualizar la app.
+2. **Compilar**: GitHub → *Actions* → «Build Android» → *Run workflow*. Genera `3678.aab` (para Play) y `3678.apk`.
+   La opción «solo compilar» usa una clave desechable y no publica nada.
+3. En la app de Play **no se vende Pro** (Google exige su sistema de cobro para suscripciones digitales):
+   no aparece ningún botón de compra. Quien ya es Pro por la web lo sigue siendo.
+4. Rellena `contactEmail` en `config.js`: lo muestran `privacidad.html` y `borrar-cuenta.html`, que Play exige.
+
 ## Seguridad (auditoría 2026-12-04)
 
 - El navegador nunca escribe XP, Pro ni comodines: solo funciones del servidor. `subscriptions` solo la escribe el webhook.

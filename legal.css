@@ -14,3 +14,4 @@ ol,ul{padding-left:22px}
 .btn{display:inline-block;background:var(--accent);color:#070A15;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px;margin-top:8px}
 a{color:var(--accent)}
 .faint{font-size:13px;color:#7D86A3}
+.card h2:first-child{margin-top:0}
