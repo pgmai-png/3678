@@ -1427,8 +1427,18 @@ function viewHoy() {
   ta.addEventListener('input', e => { ui.draft = e.target.value; store.set('p3678_draft', ui.draft); sync(); });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitLog(); });
   sync();
-  const quickChips = ['Entrenamiento de fuerza 45 min', 'Bloque de estudio profundo 1 h', 'Lectura 30 min'].map(txt =>
-    h('button', { type: 'button', class: 'q-chip', onclick: () => { ui.draft = txt; store.set('p3678_draft', txt); ta.value = txt; sync(); ta.focus(); } }, '+ ' + txt));
+  const areaSamples = S.areas.slice(0, 2).map(a => `30 min de ${a.name}`);
+  const chipTexts = areaSamples.length ? [...areaSamples, 'Bloque de foco profundo 1 h'] : ['Entrenamiento de fuerza 45 min', 'Bloque de estudio profundo 1 h', 'Lectura 30 min'];
+  const quickChips = chipTexts.map(txt =>
+    h('button', { type: 'button', class: 'q-chip', onclick: () => {
+      const cur = ui.draft.trim();
+      const next = cur && !cur.toLowerCase().includes(txt.toLowerCase()) ? `${cur}, ${txt}` : txt;
+      ui.draft = next.slice(0, 600);
+      store.set('p3678_draft', ui.draft);
+      ta.value = ui.draft;
+      sync();
+      ta.focus();
+    } }, '+ ' + txt));
   out.push(h('section', { class: 'sec' },
     secHead('¿Qué has hecho?'),
     h('div', { class: 'composer' },
@@ -1440,6 +1450,24 @@ function viewHoy() {
         h('span', { class: 'small faint', style: 'flex:1;min-width:160px' }, DEMO ? 'Modo demo: puntuación aproximada sin IA.' : 'La IA lo reparte entre tus habilidades y puntúa el esfuerzo real.'),
         h('div', { class: 'actions', style: 'flex:0 0 auto' }, btn('A mano', () => openSheet({ type: 'manual', text: ui.draft }), { cls: 'ghost', disabled: ui.busy.log }), go))),
     resultCards()));
+
+  const todayEntries = S.entries.filter(e => e.day === tday);
+  if (todayEntries.length) {
+    out.push(h('section', { class: 'sec' },
+      secHead('Lo sumado hoy · ' + ser.todayXp + ' XP', h('span', { class: 'mono-label' }, todayEntries.length + (todayEntries.length === 1 ? ' entrada' : ' entradas'))),
+      h('div', { class: 'list' }, todayEntries.slice(0, 5).map(e => {
+        const a = areaById(e.area_id);
+        return h('div', { class: 'row', style: 'min-height:52px' },
+          aico(a),
+          h('div', { class: 'row-body' },
+            h('div', { class: 'row-title' }, e.text || (a ? a.name : 'Registro')),
+            h('div', { class: 'row-meta' },
+              h('span', { class: 'kind' }, KIND[e.kind] || 'Registro'),
+              a ? h('span', null, a.name) : null,
+              e.created_at ? h('span', null, timeLabel(e.created_at)) : null)),
+          h('span', { class: 'row-xp' }, '+' + e.xp));
+      }))));
+  }
 
   return out;
 }
@@ -1678,6 +1706,7 @@ function viewLiga() {
   countUp(posEl, 'pos' + lg.id, g.pos, v => Math.round(v), g.pos);
   const jPos = justAnim('pos' + lg.id, 600);
   const metTodayCnt = rows.filter(r => r.todayMet).length;
+  const link = location.origin + location.pathname + '?liga=' + lg.code;
   out.push(h('section', { class: 'board', 'aria-label': 'Clasificación del mes' },
     h('div', { class: 'board-head' }, h('span', { class: 'board-pos' + (jPos ? ' just' : ''), vars: jPos }, posEl, h('sup', null, 'º')),
       h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + metTodayCnt + '/' + rows.length + ' CUMPLIDOS HOY'))),
@@ -1687,7 +1716,8 @@ function viewLiga() {
       h('span', { class: 'x' }, r.mxp),
       h('div', { class: 'b' }, bar(r.mxp / top * 100, color(r.color), 'lane' + r.user_id),
         h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente')))))),
-    nudgeBar(lg.id, rows)));
+    nudgeBar(lg.id, rows),
+    rows.length < 8 ? h('button', { type: 'button', class: 'next-step', style: 'margin-top:8px', onclick: () => { if (navigator.share) navigator.share({ title: '3678%', text: 'Únete a mi liga «' + lg.name + '» en 3678%', url: link }).catch(() => copyText(link)); else copyText(link); } }, icon('compartir'), h('span', null, 'Invitar amigos (', h('b', null, rows.length + '/8'), ') · Código ', h('b', { class: 'num' }, lg.code)), h('em', null, 'Invitar →')) : null));
 
   // Actividad
   const names = Object.fromEntries(S.league.board.map(b => [b.user_id, b]));
@@ -1733,7 +1763,6 @@ function viewLiga() {
   out.push(sec);
 
   // Invitar
-  const link = location.origin + location.pathname + '?liga=' + lg.code;
   out.push(h('section', { class: 'sec' }, secHead('Invitar'),
     h('div', { class: 'card' },
       h('div', { class: 'small faint' }, 'Código de la liga'),
@@ -1905,6 +1934,16 @@ function viewAmbitos() {
   if (!S.areas.length) { out.push(emptyBox('Sin habilidades', 'Cada habilidad tiene su nivel, su objetivo y sus retos.')); return out; }
   if (S.areas.length >= 3) {
     out.push(radarCard());
+    const ranked = [...S.areas].map(a => ({ a, x: axp(a.id) })).sort((u, v) => v.x.xp7 - u.x.xp7 || v.x.xp - u.x.xp);
+    const topA = ranked[0], lowA = ranked[ranked.length - 1];
+    if (topA && lowA && topA.a.id !== lowA.a.id) {
+      out.push(h('section', { class: 'card' },
+        h('div', { class: 'card-head' }, h('span', { class: 'card-name', style: 'flex:1' }, 'Balance de la semana'), h('span', { class: 'mono-label' }, '7 días')),
+        h('div', { class: 'stats' },
+          h('div', { class: 'stat' }, h('b', { class: 'up' }, '+' + topA.x.xp7), h('span', { class: 'mono-label' }, 'Fuerte: ' + topA.a.name)),
+          h('div', { class: 'stat' }, h('b', { class: lowA.x.xp7 === 0 ? 'down' : '' }, '+' + lowA.x.xp7), h('span', { class: 'mono-label' }, 'A reforzar: ' + lowA.a.name))),
+        btn('Reforzar ' + lowA.a.name, () => openAreaMissions(lowA.a.id), { cls: 'sm ghost block', ico: 'diana' })));
+    }
     out.push(h('p', { class: 'small faint', style: 'text-align:center;padding:0 8px' }, 'Pulsa cualquier habilidad en el radar para abrir sus misiones, retos y ajustes.'));
     return out;
   }
