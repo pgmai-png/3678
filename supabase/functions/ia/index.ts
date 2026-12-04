@@ -10,7 +10,8 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const DAILY_AI_CALLS = 25; // por persona y día: protege la cuota gratuita compartida
+const FREE_AI_CALLS = 10; // Free generoso para viralidad sin quemar margen
+const PRO_AI_CALLS = 30;  // 3678% Pro
 const DISCOVER_TIMEOUT_MS = 6000;
 const CALL_TIMEOUT_MS = 16000;
 const AI_DEADLINE_MS = 35000; // corta antes que el timeout de 45s del cliente
@@ -422,9 +423,14 @@ Deno.serve(async (req) => {
     if ((action === "mision" || action === "habito") && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
     if ((action === "misiones" || action === "mision" || action === "habitos" || action === "habito") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
-    // Comprueba cuota antes sin consumirla; solo se descuenta cuando la acción tiene éxito
-    const { data: usage } = await admin.from("ai_usage").select("n").eq("user_id", user.id).eq("day", madridToday()).maybeSingle();
-    if ((usage?.n ?? 0) >= DAILY_AI_CALLS) throw new HttpError(429, "limite_diario_ia");
+    // Cuota diferenciada Free (10/día) vs Pro (30/día), descontada solo tras éxito
+    const [{ data: isPro }, { data: usage }] = await Promise.all([
+      admin.rpc("is_pro", { p_uid: user.id }),
+      admin.from("ai_usage").select("n").eq("user_id", user.id).eq("day", madridToday()).maybeSingle(),
+    ]);
+    const cap = isPro ? PRO_AI_CALLS : FREE_AI_CALLS;
+    if (action === "informe" && !isPro) throw new HttpError(403, "solo_pro");
+    if ((usage?.n ?? 0) >= cap) throw new HttpError(429, "limite_diario_ia");
 
     let resPayload: unknown;
     if (action === "registro") resPayload = await registro(admin, user.id, String(body.text ?? ""), String(body.req_id ?? ""));
@@ -434,7 +440,7 @@ Deno.serve(async (req) => {
     else if (action === "habito") resPayload = await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? ""));
     else resPayload = await informe(admin, user.id);
 
-    try { await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS }); } catch { /* no bloquea la respuesta */ }
+    try { await admin.rpc("ai_take", { p_uid: user.id, p_max: cap }); } catch { /* no bloquea la respuesta */ }
     return json(resPayload);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);

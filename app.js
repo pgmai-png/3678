@@ -44,6 +44,7 @@ const P = {
   cerrar: 'M6 6l12 12M18 6L6 18',
   compartir: 'M4 12v7h16v-7M12 3v12M7 8l5-5 5 5',
   copiar: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  candado: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   editar: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   sube: 'M4 17l6-6 4 4 7-8M15 7h6v6',
   deshacer: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
@@ -82,7 +83,10 @@ const ERR = {
   demasiadas_ligas: 'Puedes estar como mucho en 5 ligas.',
   sin_mes_previo: 'La ruleta se abre cuando la liga ha jugado un mes completo con al menos 2 personas.',
   sin_castigos: 'Añade al menos un castigo a la ruleta.',
-  limite_diario_ia: 'Has usado la IA 25 veces hoy. Registra sin IA hasta mañana.',
+  limite_diario_ia: 'Has llegado al límite diario de IA. Registra sin IA hasta mañana.',
+  stripe_sin_configurar: 'Pagos activándose muy pronto.',
+  sin_suscripcion: 'No hay ninguna suscripción que gestionar.',
+  stripe_error: 'No se ha podido conectar con el sistema de pago. Inténtalo en un rato.',
   ia_sin_cuota: 'La IA gratuita está saturada ahora mismo. Prueba en un rato o registra sin IA.',
   ia_sin_configurar: 'La IA no está configurada en el servidor. Registra sin IA.',
   ia_error: 'La IA no ha respondido bien. Inténtalo otra vez.',
@@ -308,7 +312,8 @@ function remoteApi() {
       await this.ensureUser();
       const u = me();
       // Los toques son opcionales: si la migración 010 aún no está, no rompen la carga
-      const [prof, areas, habits, missions, entries, days, axp, an, leagues, goals, nudges] = await Promise.all([
+      // La suscripción tampoco rompe la carga: sin fila (o sin migración 013/014) eres Free
+      const [prof, areas, habits, missions, entries, days, axp, an, leagues, goals, nudges, sub] = await Promise.all([
         rest('/profiles?select=*&id=eq.' + u),
         rest('/areas?select=*&order=position,created_at'),
         rest('/habits?select=*&archived=is.false&order=created_at'),
@@ -319,9 +324,10 @@ function remoteApi() {
         rest('/analyses?select=*&order=created_at.desc&limit=1'),
         rest('/leagues?select=*&order=created_at'),
         rest('/goal_changes?select=from_day,goal&order=from_day'),
-        rest('/league_nudges?select=league_id,from_user,created_at&to_user=eq.' + u + '&day=eq.' + dk() + '&order=created_at.desc').catch(() => [])
+        rest('/league_nudges?select=league_id,from_user,created_at&to_user=eq.' + u + '&day=eq.' + dk() + '&order=created_at.desc').catch(() => []),
+        rest('/subscriptions?select=plan,status,billing_interval,current_period_end&user_id=eq.' + u).catch(() => [])
       ]);
-      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals, nudges };
+      return { profile: prof[0] || null, areas, habits, missions, entries, days, areaXp: axp, analysis: an[0] || null, leagues, goals, nudges, sub: (Array.isArray(sub) && sub[0]) || null };
     },
     createProfile: name => rpc('create_profile', { p_username: name }),
     updateProfile: (name, c, goal) => rpc('update_profile', { p_username: name, p_color: c, p_day_goal: goal }),
@@ -378,7 +384,15 @@ function remoteApi() {
     setReminder: (on, hour) => rpc('set_reminder', { p_on: on, p_hour: hour }),
     // Telemetría de embudo: silenciosa; si la migración 013 no está o falla la red, no pasa nada
     track: (name, props = {}) => sess && sess.access_token ? rpc('track_event', { p_name: name, p_props: props }).catch(() => {}) : Promise.resolve(),
-    deleteAccount: async () => { await rpc('delete_account'); save(null); }
+    stripe: (action, extra = {}) => call('/functions/v1/stripe', { method: 'POST', body: { action, ...extra } }),
+    claimReferral: ref => rpc('claim_referral', { p_ref: ref }),
+    deleteAccount: async () => {
+      // Cancelar en Stripe sin bloquear el borrado si falla, pero esperando un poco: al borrar la cuenta
+      // desaparece la fila de subscriptions y el servidor ya no sabría qué suscripción cancelar
+      const cancel = call('/functions/v1/stripe', { method: 'POST', body: { action: 'cancel' } }).catch(() => {});
+      await Promise.race([cancel, new Promise(r => setTimeout(r, 4000))]);
+      await rpc('delete_account'); save(null);
+    }
   };
 }
 
@@ -751,6 +765,9 @@ function demoApi() {
       save();
     },
     track: () => Promise.resolve(),
+    // Sin cobros en la demo: Pro se previsualiza con un interruptor local (ver isPro)
+    stripe: async () => fail('stripe_sin_configurar'),
+    claimReferral: async () => ({ ok: false }),
     reset() { store.del(KEYD); D = { profile: null, areas: [], habits: [], missions: [], entries: [], analyses: [], leagues: [], members: [], others: [], punishments: [], spins: [], kudos: [] }; }
   };
 }
@@ -762,9 +779,10 @@ const track = (name, props) => { try { api.track(name, props || {}).catch(() => 
 // ─── Cálculos ────────────────────────────────────────────────────────────────
 // Índice compuesto: cada día cumplido ×1,01; cada día fallado ×0,99, salvo que haya comodín.
 // Comodines: empiezas con 1 y ganas 1 por cada 7 días seguidos (máximo 2). Se gastan solos.
-function computeSeries(dayMap, start, goal, today = dk(), penalties = null) {
+// bonus: comodines extra (referidos y Pro) que se suman al inicial y al tope.
+function computeSeries(dayMap, start, goal, today = dk(), penalties = null, bonus = 0) {
   const gf = typeof goal === 'function' ? goal : () => goal;
-  let idx = 1, streak = 0, best = 0, freezes = 1, met = 0, miss = 0, frozen = 0, missedPledges = 0;
+  let idx = 1, streak = 0, best = 0, freezes = 1 + bonus, met = 0, miss = 0, frozen = 0, missedPledges = 0;
   const list = [];
   if (!start || start > today) start = today;
   if (diffDays(start, today) > 800) start = addDays(today, -800);
@@ -773,7 +791,7 @@ function computeSeries(dayMap, start, goal, today = dk(), penalties = null) {
     const xp = dayMap[k] || 0;
     let st;
     const g = gf(k);
-    if (xp >= g) { st = 'met'; idx *= 1.01; met++; streak++; if (streak % 7 === 0 && freezes < 2) freezes++; }
+    if (xp >= g) { st = 'met'; idx *= 1.01; met++; streak++; if (streak % 7 === 0 && freezes < 2 + bonus) freezes++; }
     else if (k === today) st = 'pending';
     else if (freezes > 0) { st = 'frozen'; freezes--; frozen++; }
     else { st = 'miss'; idx *= 0.99; miss++; streak = 0; }
@@ -794,7 +812,7 @@ function levelInfo(xp, k) {
 const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
-const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], nudges: [], league: null, leagueId: store.get('p3678_league', null) };
+const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], nudges: [], sub: null, league: null, leagueId: store.get('p3678_league', null) };
 const ui = { tab: 'progreso', prevTab: 'progreso', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
 
 function applyTheme(mode = ui.theme) {
@@ -823,8 +841,13 @@ const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
 const mySeries = () => {
   const t = dk(), pen = {};
   for (const m of S.missions) if (m.pledge && m.status === 'activa' && m.expires_on < t) pen[m.expires_on] = (pen[m.expires_on] || 0) + 1;
-  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, DAY_GOAL, t, pen);
+  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, DAY_GOAL, t, pen, bonusFreezes());
 };
+// Pro: suscripción activa o en prueba. En la demo se previsualiza con un interruptor local.
+const isPro = () => DEMO ? !!store.get('p3678_demo_pro', false)
+  : !!(S.sub && S.sub.plan === 'pro' && (S.sub.status === 'active' || S.sub.status === 'trialing'));
+// En real los +2 de Pro ya vienen en profiles.bonus_freezes (los pone el webhook); en la demo se simulan
+const bonusFreezes = () => clamp(Number(S.me && S.me.bonus_freezes) || 0, 0, 50) + (DEMO && isPro() ? 2 : 0);
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
 const retoPeriodStart = (hb, tday = dk()) => {
@@ -851,6 +874,7 @@ function applyData(d) {
   S.areaXp = Object.fromEntries((d.areaXp || []).map(x => [x.area_id, x]));
   S.analysis = d.analysis; S.leagues = d.leagues || []; S.goals = d.goals || [];
   S.nudges = (d.nudges || []).filter(n => !n.day || n.day === dk());
+  S.sub = d.sub || null;
   if (!S.leagues.some(l => l.id === S.leagueId)) S.leagueId = S.leagues[0] ? S.leagues[0].id : null;
   store.set('p3678_league', S.leagueId);
   S.loaded = true;
@@ -917,7 +941,12 @@ async function act(key, fn, { reload = true, league = false, before: given, ok, 
     const lv = levelInfo(totalXp(), 60).level;
     const u = undo ? undo(r) : null;
     let said = true;
-    if (ser.todayMet && !before.met) track('day_met', { streak: ser.streak, day: ser.dayN });
+    if (ser.todayMet && !before.met) {
+      track('day_met', { streak: ser.streak, day: ser.dayN });
+      claimRef();
+      // Hito de 7 días: oferta Pro después de la celebración, si no hay otra hoja abierta
+      if (ser.streak === 7) setTimeout(() => { if (!ui.sheet) offerPro('racha7'); }, 2600);
+    }
     if (lv > before.level) { haptic('success'); openSheet({ type: 'levelup', level: lv }); }
     else if (ser.todayMet && !before.met) { haptic('success'); toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u); }
     else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); else said = false; }
@@ -1525,7 +1554,7 @@ function viewLiga() {
       h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
     h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), 'data-flip': lg.id + ':' + r.user_id, vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
       h('span', { class: 'p' }, i + 1),
-      h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username)),
+      h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username), r.isMe ? proBadge() : null),
       h('span', { class: 'x' }, r.mxp),
       h('div', { class: 'b' }, bar(r.mxp / top * 100, color(r.color), 'lane' + r.user_id),
         h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente')))))),
@@ -1866,7 +1895,7 @@ function viewPerfil() {
     btn('Ajustes', () => goTab('ajustes'), { cls: 'sm ghost', ico: 'ajustes' })));
   out.push(h('section', { class: 'profile' }, avatar(S.me.username, S.me.color),
     h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:6px' },
-      h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username),
+      h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username, proBadge()),
       h('div', { class: 'small muted' }, 'Nivel ' + gi.level + ' · ' + rankOf(gi.level)),
       bar(gi.pct, color(S.me.color), 'level'),
       h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
@@ -1887,7 +1916,9 @@ function viewPerfil() {
         h('b', null, name), h('span', null, desc), left ? h('em', { class: 'ach-prog num' }, left) : null);
     }))));
 
+  out.push(informeCard());
   out.push(proCard('perfil'));
+  out.push(referralCard());
   out.push(h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => goTab('ajustes') },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('ajustes')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
@@ -2164,6 +2195,8 @@ function cardFooter(ctx, left) {
   ctx.beginPath(); ctx.moveTo(84, 1214); ctx.lineTo(996, 1214); ctx.stroke();
   setFont(ctx, `500 22px ${F_MONO}`, 1);
   ctx.textAlign = 'left'; ctx.fillStyle = CARD.t2; ctx.fillText(left, 84, 1264);
+  // Marca de agua (enlace a la app): solo en Free; Pro comparte la tarjeta limpia
+  if (isPro()) return;
   ctx.textAlign = 'right'; ctx.fillStyle = CARD.accent;
   ctx.fillText(appUrl().replace(/^https?:\/\//, '').replace(/\/$/, ''), 996, 1264);
 }
@@ -2297,38 +2330,137 @@ async function shareCard(kind, data) {
   } finally { cardBusy = false; }
 }
 
-// ─── 3678% Pro (escaparate: aún no bloquea nada ni cobra) ────────────────────
-const PRO = { month: 4.99, year: 29.99, trial: 7 };
+// ─── 3678% Pro (Stripe vía Edge Function «stripe») ───────────────────────────
+// Solo se anuncian ventajas que existen de verdad: cuota IA 30/día (servidor), informe semanal,
+// +2 comodines (webhook → bonus_freezes), insignia y tarjetas sin marca de agua.
+const PRO = { month: 4.99, year: 29.99, trial: 7, aiFree: 10, aiPro: 30 };
 const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const proBadge = () => isPro() ? h('span', { class: 'pro-badge', 'aria-label': 'Pro' }, 'PRO') : null;
 function openPro(from) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year' }); }
+// Oferta automática: como mucho una al día, nunca a quien ya es Pro, y siempre con «Ahora no»
+function offerPro(reason, onSkip) {
+  if (isPro() || store.get('p3678_pro_asked', '') === dk()) return false;
+  store.set('p3678_pro_asked', dk());
+  track('pro_view', { from: reason });
+  openSheet({ type: 'pro', plan: 'year', reason, onSkip });
+  return true;
+}
 function proCard(from) {
+  const pro = isPro();
   return h('button', { type: 'button', class: 'card perfil-settings-btn pro-card', onclick: () => openPro(from) },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
-      h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro'),
-      h('div', { class: 'small faint' }, PRO.trial + ' días gratis · desde ' + eur(PRO.year / 12) + '/mes')),
+      h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro', proBadge()),
+      h('div', { class: 'small faint' }, pro ? 'Tu suscripción está activa · Gestionar' : PRO.trial + ' días gratis en el plan anual · desde ' + eur(PRO.year / 12) + '/mes')),
     h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
+}
+// Abre Checkout o el portal de cliente. Sin claves de Stripe en el servidor: aviso suave, sin error rojo.
+async function proGo(sh, action, plan) {
+  if (ui.busy.pro) return;
+  ui.busy.pro = true; sh.soon = false; renderSheet();
+  try {
+    const r = await api.stripe(action, plan ? { plan } : {});
+    if (!r || !r.url) throw new AppError(ERR.stripe_error);
+    track(action === 'checkout' ? 'pro_checkout' : 'pro_portal', plan ? { plan } : {});
+    location.href = r.url;
+  } catch (e) {
+    if (e instanceof AppError && e.message === ERR.stripe_sin_configurar) sh.soon = true;
+    else toast(e instanceof AppError ? e.message : ERR.stripe_error);
+  } finally {
+    ui.busy.pro = false;
+    if (ui.sheet === sh) renderSheet();
+  }
 }
 function sheetPro(sh) {
   const plan = sh.plan || 'year';
+  const pro = isPro();
   const save = Math.round((1 - PRO.year / (PRO.month * 12)) * 100);
-  const opt = (k, title, price, per, note) => h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', onclick: () => { sh.plan = k; renderSheet(); } },
-    h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per), note ? h('em', { class: 'pro-save' }, note) : null);
+  const opt = (k, title, price, per, note, trial) => h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', onclick: () => { sh.plan = k; renderSheet(); } },
+    h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per),
+    trial ? h('span', { class: 'pro-trial' }, trial) : null, note ? h('em', { class: 'pro-save' }, note) : null);
   const feat = (ic, t, d) => h('div', { class: 'pro-feat' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(ic)), h('div', null, h('b', null, t), h('span', { class: 'small muted' }, d)));
+  const reason = { ia_limit: 'Has usado tus ' + PRO.aiFree + ' análisis IA de hoy. Con Pro tienes ' + PRO.aiPro + ' al día.', racha7: '¡7 días de racha! Protégela con 2 comodines extra.' }[sh.reason];
+  const soon = sh.soon ? h('div', { class: 'notice info', role: 'status' }, h('b', null, 'Pagos activándose muy pronto.'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Aún no se puede contratar Pro. Mientras tanto, todo lo demás sigue gratis.')) : null;
+  let cta;
+  if (DEMO) {
+    cta = btn(pro ? 'Salir de la vista Pro (demo)' : 'Previsualizar Pro (demo)', () => { store.set('p3678_demo_pro', !pro); toast(pro ? 'Vista Free' : 'Vista Pro activada (solo demo)'); render(); renderSheet(); }, { cls: 'block' + (pro ? ' ghost' : ''), ico: 'chispa' });
+  } else if (pro) {
+    cta = btn('Gestionar suscripción', () => proGo(sh, 'portal'), { cls: 'block', ico: 'ajustes', busy: ui.busy.pro });
+  } else {
+    cta = btn(plan === 'year' ? 'Probar ' + PRO.trial + ' días gratis' : 'Suscribirme por ' + eur(PRO.month) + '/mes', () => { track('pro_cta', { plan }); proGo(sh, 'checkout', plan === 'year' ? 'annual' : 'monthly'); }, { cls: 'block', ico: 'chispa', busy: ui.busy.pro });
+  }
+  const end = S.sub && S.sub.current_period_end ? dateLabel(dk(new Date(S.sub.current_period_end))) : '';
   return [head('3678% Pro'),
+    reason && !pro ? h('div', { class: 'pro-reason' }, reason) : null,
     h('div', { class: 'pro-hero' },
-      h('span', { class: 'mono-label' }, 'Para quien va en serio con su 1%'),
-      h('p', { class: 'pro-lead' }, 'Más IA, más liga y más datos. Lo que ya usas sigue siendo gratis.')),
+      h('span', { class: 'mono-label' }, pro ? 'Eres Pro' : 'Para quien va en serio con su 1%'),
+      h('p', { class: 'pro-lead' }, pro
+        ? (S.sub && S.sub.status === 'trialing' ? 'Estás en la prueba gratuita' + (end ? ' hasta el ' + end : '') + '.' : 'Gracias por apoyar 3678%.' + (end ? ' Próxima renovación: ' + end + '.' : ''))
+        : 'Más IA y más margen para tu racha. Lo que ya usas sigue siendo gratis.')),
     h('div', { class: 'pro-list' },
-      feat('chispa', 'IA sin tope diario', 'Más registros y análisis con IA cada día.'),
-      feat('gente', 'Ligas más grandes', 'Compite con más amigos en la misma liga.'),
-      feat('sube', 'Estadísticas avanzadas', 'Tendencias por habilidad e informe mensual.'),
-      feat('compartir', 'Tarjetas exclusivas', 'Diseños extra para compartir tu progreso.')),
-    h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
+      feat('chispa', PRO.aiPro + ' análisis IA al día + Informe semanal IA', 'Free: ' + PRO.aiFree + ' al día. Con Pro, además, un informe de tu semana redactado por la IA.'),
+      feat('copo', '+2 comodines', 'Dos días de margen extra para que un mal día no rompa tu racha.'),
+      feat('trofeo', 'Insignia Pro', 'Visible en tu Perfil y en la Liga.'),
+      feat('compartir', 'Tarjetas sin marca de agua', 'Comparte tu progreso en PNG limpio.')),
+    pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
       opt('month', 'Mensual', eur(PRO.month), 'al mes'),
-      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%')),
-    btn('Probar ' + PRO.trial + ' días gratis', () => { track('pro_cta', { plan }); toast('Pro llega muy pronto. Te avisaremos: de momento todo sigue gratis.'); }, { cls: 'block', ico: 'chispa' }),
-    h('p', { class: 'small faint', style: 'text-align:center' }, 'Precios con IVA incluido. Cancela cuando quieras desde Ajustes. Todavía no se cobra nada.')];
+      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', PRO.trial + ' días gratis')),
+    soon,
+    cta,
+    sh.reason && !pro ? btn('Ahora no', () => { if (sh.onSkip) sh.onSkip(); else closeSheet(); }, { cls: 'block ghost' }) : null,
+    h('p', { class: 'small faint', style: 'text-align:center' }, DEMO
+      ? 'Modo demo: no se cobra nada; el interruptor solo cambia la vista.'
+      : pro ? 'Cambia de plan, actualiza el pago o cancela desde «Gestionar suscripción».'
+        : 'Precios con IVA incluido. Pago seguro con Stripe. Cancela cuando quieras desde «Gestionar suscripción».')];
+}
+
+// ─── Informe semanal IA (Pro) ────────────────────────────────────────────────
+function informeCard() {
+  const pro = isPro();
+  return h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => pro ? openSheet({ type: 'informe' }) : openPro('informe') },
+    h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(pro ? 'sube' : 'candado')),
+    h('div', { style: 'flex:1;min-width:0;text-align:left' },
+      h('div', { class: 'card-name' }, 'Informe semanal IA', pro ? null : h('span', { class: 'pro-badge pro-lock' }, 'PRO')),
+      h('div', { class: 'small faint' }, pro ? (S.analysis ? 'Último: ' + dateLabel(dk(new Date(S.analysis.created_at))) : 'Genera el primero') : 'Tu semana analizada por la IA · solo Pro')),
+    h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
+}
+function sheetInforme() {
+  const an = S.analysis, d = an && an.data;
+  const name = id => { const a = areaById(id); return a ? a.name : 'Habilidad'; };
+  const gen = btn(an ? 'Generar informe nuevo' : 'Generar mi informe', () => act('informe', () => api.ia('informe'), { ok: 'Informe listo' }).catch(() => {}).then(() => { if (ui.sheet && ui.sheet.type === 'informe') renderSheet(); }), { cls: 'block', ico: 'chispa', busy: ui.busy.informe });
+  if (!d) return [head('Informe semanal IA'), emptyBox('Aún no tienes informe', 'La IA analiza tus últimos 7 días: qué va bien, qué habilidad se queda atrás y en qué centrarte.'), gen];
+  return [head('Informe semanal IA'),
+    h('div', { class: 'informe' },
+      h('span', { class: 'mono-label' }, dateLabel(dk(new Date(an.created_at))) + ' · ' + (d.diasCumplidos || 0) + '/7 días cumplidos'),
+      d.resumen ? h('p', null, d.resumen) : null,
+      d.descuidadoId ? h('div', { class: 'notice info' }, h('b', null, 'Se queda atrás: ' + name(d.descuidadoId)), d.motivo ? h('div', { class: 'small muted', style: 'margin-top:2px' }, d.motivo) : null) : null,
+      d.prioridades && d.prioridades.length ? h('div', null, h('span', { class: 'label' }, 'Prioridades'),
+        h('ol', null, d.prioridades.map(p => h('li', null, h('b', null, name(p.areaId) + ': '), p.accion)))) : null,
+      d.foco ? h('div', { class: 'notice' }, h('b', null, 'Foco de la semana: '), d.foco) : null),
+    gen];
+}
+
+// ─── Referidos (?ref=usuario) ────────────────────────────────────────────────
+// Se guarda el padrino al llegar por enlace y se reclama al arrancar y al cumplir un día:
+// el servidor premia (+1 comodín a cada uno) cuando el invitado cumple su primer día.
+function claimRef() {
+  const ref = store.get('p3678_ref', null);
+  if (!ref || DEMO || !S.me) return;
+  api.claimReferral(ref).then(r => {
+    if (!r || !r.ok || r.cap) { store.del('p3678_ref'); return; }
+    if (r.rewarded) { store.del('p3678_ref'); toast('+1 comodín por venir invitado. ¡Bienvenido!', 'good'); refreshSoon(400); }
+  }).catch(() => {});
+}
+function referralCard() {
+  const link = appUrl() + '?ref=' + encodeURIComponent(S.me.username);
+  const text = 'Mejora un 1% cada día conmigo en 3678%: ' + link;
+  return h('section', { class: 'card ref-card' },
+    h('div', { class: 'card-head' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('gente')),
+      h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'card-name' }, 'Invita a un amigo → +1 comodín'),
+        h('div', { class: 'small faint' }, 'Cuando cumpla su primer día, ganáis un comodín cada uno (máx. 5 al mes).'))),
+    h('div', { class: 'actions' },
+      btn('Copiar enlace', () => { track('ref_copy'); copyText(link); }, { cls: 'ghost sm', ico: 'copiar' }),
+      navigator.share ? btn('Compartir', () => { track('ref_share'); navigator.share({ title: '3678%', text }).catch(() => {}); }, { cls: 'ghost sm', ico: 'compartir' }) : null));
 }
 
 // ─── Legal: privacidad, términos y RGPD ──────────────────────────────────────
@@ -2505,7 +2637,7 @@ function renderSheet() {
   document.body.classList.toggle('sheet-open', !!sh);
   clearTimeout(closeT);
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress, notif: sheetNotif, legal: sheetLegal, pro: sheetPro };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress, notif: sheetNotif, legal: sheetLegal, pro: sheetPro, informe: sheetInforme };
   const content = builders[sh.type](sh);
   const handle = h('div', { class: 'handle', 'aria-hidden': 'true' });
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, handle, content);
@@ -3004,7 +3136,9 @@ async function submitLog() {
     if (r.items.length) { ui.draft = ''; store.del('p3678_draft'); }
     render();
   } catch (e) {
-    if (e instanceof AppError && /IA/.test(e.message)) openSheet({ type: 'manual', text });
+    const manual = () => openSheet({ type: 'manual', text });
+    if (e instanceof AppError && e.message === ERR.limite_diario_ia && offerPro('ia_limit', manual)) return;
+    if (e instanceof AppError && /IA/.test(e.message)) manual();
   }
 }
 async function joinByCode(raw) {
@@ -3242,7 +3376,12 @@ async function boot() {
   render();
   hideSplash();
   syncPushSub();
-  if (!opened) { opened = true; track('app_open', { standalone: isStandalone(), apk: !!nativeApp(), cached: !!cached }); }
+  if (!opened) {
+    opened = true;
+    track('app_open', { standalone: isStandalone(), apk: !!nativeApp(), cached: !!cached });
+    claimRef();
+    if (proReturn === 'ok') { toast('¡Bienvenido a Pro! Se activa en unos segundos.', 'good'); setTimeout(() => quiet(loadAll().then(render)), 5000); }
+  }
   if (!openPendingJoin()) maybeAskNotif();
 }
 let opened = false;
@@ -3297,7 +3436,12 @@ if (document.visibilityState === 'visible') startTimers();
 
 // Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
 const params = new URLSearchParams(location.search);
-if (params.get('liga')) { store.set('p3678_join', { code: params.get('liga').toUpperCase().slice(0, 8), at: Date.now() }); history.replaceState(null, '', location.pathname + (DEMO && params.has('demo') ? '?demo' : '')); }
+if (params.get('liga')) store.set('p3678_join', { code: params.get('liga').toUpperCase().slice(0, 8), at: Date.now() });
+// Referido (?ref=usuario): se guarda hasta que el servidor lo premie o lo descarte (ver claimRef)
+if (params.get('ref')) store.set('p3678_ref', params.get('ref').trim().slice(0, 20));
+// Vuelta desde Stripe Checkout: el webhook puede tardar unos segundos en activar Pro
+const proReturn = params.get('pro');
+if (params.has('liga') || params.has('ref') || params.has('pro')) history.replaceState(null, '', location.pathname + (DEMO && params.has('demo') ? '?demo' : ''));
 if (!DEMO && location.hash.includes('access_token')) {
   const type = api.adoptRecovery(location.hash);
   history.replaceState(null, '', location.pathname);

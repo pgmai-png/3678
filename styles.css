@@ -731,3 +731,14 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
   .nudge-btn{transition:none!important}
   .nudge-btn:active{transform:none!important}
 }
+
+/* ─── v33: Pro real (Stripe), insignia, informe semanal y referidos ─── */
+.pro-badge{display:inline-flex;align-items:center;vertical-align:middle;margin-left:6px;padding:3px 7px;border-radius:99px;font:700 10px/1 var(--f-mono);letter-spacing:.08em;color:#fff;background:linear-gradient(135deg,var(--accent),#58B8FF)}
+.pro-reason{padding:12px 14px;border-radius:var(--rs);background:var(--accent-soft);color:var(--t1);font-size:14px;line-height:1.4}
+.pro-trial{display:block;margin-top:2px;font:600 11px/1.2 var(--f-mono);color:var(--up)}
+.pro-lock{opacity:.7}
+.ref-card{display:flex;flex-direction:column;gap:10px}
+.ref-card .actions{margin:0}
+.informe{display:flex;flex-direction:column;gap:12px}
+.informe ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px}
+.informe li{font-size:14px;line-height:1.45}
