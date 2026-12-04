@@ -1339,13 +1339,17 @@ function viewHoy() {
   grow(meter.firstChild, 'today', ser.todayXp / goal * 100);
   const tday = dk();
   const allHabits = S.habits.filter(x => areaById(x.area_id));
-  const nextReto = !ser.todayMet && allHabits.find(x => (retoUnit(x) || onDay(x.days, tday)) && !habitDone(x.id, tday));
+  const nextReto = !ser.todayMet && allHabits.find(x => (retoUnit(x) || onDay(x.days, tday)) && !retoMarkedToday(x, tday) && !habitDone(x.id, tday));
   const nextMis = !ser.todayMet && !nextReto && S.missions.find(m => m.status === 'activa' && m.kind === 'diaria' && !missionDoneInPeriod(m, tday) && areaById(m.area_id));
   const nextChip = nextReto
     ? h('button', { type: 'button', class: 'next-step', onclick: ev => toggleHabit(nextReto, ev, 1) }, icon('chispa'), h('span', null, 'Siguiente: ', h('b', null, nextReto.title)), h('em', { class: 'num' }, '+' + nextReto.xp + ' →'))
     : nextMis
       ? h('button', { type: 'button', class: 'next-step', onclick: ev => act('m' + nextMis.id, () => api.completeMission(nextMis.id).then(r => { if (r && r.xp > 0) popXp(ev, r.xp); return r; })).catch(() => {}) }, icon('chispa'), h('span', null, 'Siguiente: ', h('b', null, nextMis.title)), h('em', { class: 'num' }, '+' + nextMis.xp + ' →'))
-      : null;
+      : !ser.todayMet
+        ? h('button', { type: 'button', class: 'next-step', onclick: () => { const el = document.getElementById('log-text'); if (el) { el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'center' }); el.focus(); } } }, icon('chispa'), h('span', null, 'Siguiente: ', h('b', null, 'Registra lo que has hecho hoy')), h('em', null, 'IA →'))
+        : ser.streak >= 3
+          ? h('button', { type: 'button', class: 'next-step done', onclick: () => shareCard('progreso') }, icon('compartir'), h('span', null, 'Día cumplido · ', h('b', null, ser.streak + ' días seguidos')), h('em', null, 'Compartir →'))
+          : h('button', { type: 'button', class: 'next-step done', onclick: () => goTab(S.leagues.length ? 'liga' : 'progreso') }, icon(S.leagues.length ? 'trofeo' : 'sube'), h('span', null, 'Día cumplido · ', h('b', null, S.leagues.length ? 'Mira tu puesto en la Liga' : 'Ver tu curva del 1%')), h('em', null, 'Ver →'));
   const todayCard = h('section', { class: 'today' },
     h('div', { class: 'today-row' },
       h('div', { class: 'today-xp' }, xpEl, h('span', null, ' / ' + goal + ' XP hoy')),
@@ -1378,8 +1382,11 @@ function viewHoy() {
 
   out.push(dayHoursChart());
 
-  // Retos
-  const habits = allHabits.filter(x => retoUnit(x) || onDay(x.days, tday) || habitDone(x.id, tday));
+  // Retos (pendientes arriba, marcados hoy o completados del periodo abajo)
+  const isRetoDoneRow = x => retoUnit(x) ? (retoMarkedToday(x, tday) || habitDone(x.id, tday)) : habitDone(x.id, tday);
+  const habits = allHabits
+    .filter(x => retoUnit(x) || onDay(x.days, tday) || habitDone(x.id, tday))
+    .sort((a, b) => Number(isRetoDoneRow(a)) - Number(isRetoDoneRow(b)));
   const notToday = allHabits.filter(x => !habits.includes(x));
   const doneCount = habits.filter(x => retoMarkedToday(x, tday) || habitDone(x.id, tday)).length;
   out.push(h('section', { class: 'sec' },
@@ -2023,7 +2030,7 @@ function viewPerfil() {
       h('div', { class: 'card-name', style: 'font-size:22px' }, S.me.username, proBadge()),
       h('div', { class: 'small muted' }, 'Nivel ' + gi.level + ' · ' + rankOf(gi.level)),
       bar(gi.pct, color(S.me.color), 'level'),
-      h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1)))));
+      h('div', { class: 'small faint num' }, gi.cur + ' / ' + gi.span + ' XP para el nivel ' + (gi.level + 1) + (gi.level < RANKS.length ? ' · Próximo rango: ' + RANKS[gi.level] : '')))));
   out.push(h('div', { class: 'stats stats-4' },
     h('div', { class: 'stat' }, h('b', null, nf0.format(total)), h('span', { class: 'mono-label' }, 'XP total')),
     h('div', { class: 'stat' }, statNum(ser.streak, ser.streak === 1 ? 'día' : 'días'), h('span', { class: 'mono-label' }, 'Racha actual')),
@@ -3232,6 +3239,10 @@ function sheetProgress() {
   const gWeek = periodGrowth(ser, weekStart(t));
   const gMonth = periodGrowth(ser, monthOf(t) + '-01');
   const gYear = periodGrowth(ser, t.slice(0, 4) + '-01-01');
+  const rate = ser.met + ser.miss ? ser.met / (ser.met + ser.miss) : 1;
+  const rem = Math.max(0, 365 - ser.dayN);
+  const proj = ser.idx * Math.pow(1.01, rate * rem) * Math.pow(0.99, (1 - rate) * rem);
+  const ratePct = Math.round(rate * 100);
   const ch = indexChart(ser);
   ch.classList.add('lg');
   const stat = (lbl, g) => h('div', { class: 'stat' },
@@ -3248,6 +3259,10 @@ function sheetProgress() {
       stat('Esta semana', gWeek),
       stat('Este mes', gMonth),
       stat('Este año', gYear)),
+    h('div', { class: 'stats', style: 'grid-template-columns:repeat(3,1fr)' },
+      h('div', { class: 'stat' }, statNum(ratePct, '%', ratePct >= 75 ? 'up' : ''), h('span', { class: 'mono-label' }, 'Constancia')),
+      h('div', { class: 'stat' }, statNum(ser.best, 'd'), h('span', { class: 'mono-label' }, 'Mejor racha')),
+      h('div', { class: 'stat' }, statNum(pct(proj), '%', proj >= ser.idx ? 'up' : ''), h('span', { class: 'mono-label' }, 'Día 365'))),
     h('div', { class: 'actions' },
       btn('Compartir mes', () => shareCard('mes'), { cls: 'ghost', ico: 'compartir' }),
       btn('Compartir año', () => shareCard('progreso'), { ico: 'compartir' }))];

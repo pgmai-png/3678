@@ -901,7 +901,9 @@ body.signed-out main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 .next-step svg{width:15px;height:15px;flex:0 0 auto;color:var(--accent);fill:none;stroke:currentColor;stroke-width:2}
 .next-step span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .next-step em{font-style:normal;font-weight:700;color:var(--accent);white-space:nowrap}
-@media (hover:hover) and (pointer:fine){.next-step:hover{border-color:var(--accent);transform:translateY(-1px)}}
+.next-step.done{border-color:color-mix(in srgb,var(--up) 28%,var(--line));background:color-mix(in srgb,var(--up) 9%,var(--s2))}
+.next-step.done svg,.next-step.done em{color:var(--up)}
+@media (hover:hover) and (pointer:fine){.next-step:hover{border-color:var(--accent);transform:translateY(-1px)}.next-step.done:hover{border-color:var(--up)}}
 .today-row{position:relative}
 .burst{position:absolute;right:48px;top:14px;width:0;height:0;pointer-events:none;z-index:2}
 .burst i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--c,var(--up));animation:burst-out .7s var(--ease) forwards}
