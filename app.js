@@ -1395,9 +1395,12 @@ function viewHoy() {
   ta.addEventListener('input', e => { ui.draft = e.target.value; store.set('p3678_draft', ui.draft); sync(); });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submitLog(); });
   sync();
+  const quickChips = ['Entrenamiento de fuerza 45 min', 'Bloque de estudio profundo 1 h', 'Lectura 30 min'].map(txt =>
+    h('button', { type: 'button', class: 'q-chip', onclick: () => { ui.draft = txt; store.set('p3678_draft', txt); ta.value = txt; sync(); ta.focus(); } }, '+ ' + txt));
   out.push(h('section', { class: 'sec' },
     secHead('¿Qué has hecho?'),
     h('div', { class: 'composer' },
+      h('div', { class: 'q-chips', 'aria-label': 'Ejemplos rápidos' }, quickChips),
       h('label', { for: 'log-text', class: 'label', style: 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)' }, 'Describe lo que has hecho'),
       ta,
       h('div', { class: 'composer-meta' }, h('span', null, 'Ctrl+Enter para enviar'), cnt),
@@ -1615,6 +1618,14 @@ function viewLiga() {
     const name = h('input', { type: 'text', id: 'lg-name', maxlength: 30, placeholder: 'Ej.: Los de siempre' });
     const code = h('input', { type: 'text', id: 'lg-code', maxlength: 8, placeholder: 'A1B2C3', autocapitalize: 'characters', style: 'font-family:var(--f-mono);letter-spacing:.12em' });
     out.push(h('div', null, h('h1', { class: 'page-title' }, 'Liga'), h('p', { class: 'page-sub' }, 'Cada mes gana quien más XP suma. El último gira la ruleta del castigo el día 1. Hasta 8 personas por liga.')));
+    out.push(h('div', { class: 'card lp-feat', style: 'padding:16px' },
+      h('div', { class: 'lp-liga' },
+        h('div', { class: 'lp-liga-rows', 'aria-hidden': 'true' },
+          h('div', null, h('b', null, '1º'), h('span', null, 'Tú'), h('i', { class: 'up' }, '1.420 XP')),
+          h('div', null, h('b', null, '2º'), h('span', null, 'Carlos'), h('i', null, '1.290 XP')),
+          h('div', { class: 'lp-last' }, h('b', null, '3º'), h('span', null, 'Marta'), h('i', { class: 'down' }, 'Ruleta'))),
+        h('div', { class: 'lp-wheel', 'aria-hidden': 'true' })),
+      h('p', { class: 'small muted' }, 'Crea tu liga en 5 segundos y manda el enlace por WhatsApp: quien quede último a fin de mes gira la ruleta.')));
     out.push(h('form', { class: 'card', onsubmit: e => { e.preventDefault(); const v = name.value.trim(); if (v.length < 2) return toast('Ponle un nombre de al menos 2 letras'); act('lg', async () => { const l = await api.createLeague(v); S.leagueId = l.id; store.set('p3678_league', l.id); }, { league: true }).catch(() => {}); } },
       h('div', { class: 'card-name' }, 'Crear una liga'), field('Nombre', name, 'lg-name'), btn('Crear liga', null, { type: 'submit', busy: ui.busy.lg })));
     out.push(h('form', { class: 'card', onsubmit: e => { e.preventDefault(); joinByCode(code.value); } },
@@ -1858,10 +1869,10 @@ function radarCard() {
 
 function viewAmbitos() {
   const out = [h('div', { class: 'sec-head', style: 'align-items:flex-end' }, h('h1', { class: 'page-title' }, 'Habilidades'), btn('Añadir', () => openSheet({ type: 'area' }), { cls: 'sm', ico: 'mas' }))];
-  if (!S.areas.length) { out.push(emptyBox('Sin habilidades', 'Cada habilidad tiene su nivel, su objetivo y sus hábitos.')); return out; }
+  if (!S.areas.length) { out.push(emptyBox('Sin habilidades', 'Cada habilidad tiene su nivel, su objetivo y sus retos.')); return out; }
   if (S.areas.length >= 3) {
     out.push(radarCard());
-    out.push(h('p', { class: 'small faint', style: 'text-align:center;padding:0 8px' }, 'Pulsa cualquier habilidad en el radar para abrir sus misiones, hábitos y ajustes.'));
+    out.push(h('p', { class: 'small faint', style: 'text-align:center;padding:0 8px' }, 'Pulsa cualquier habilidad en el radar para abrir sus misiones, retos y ajustes.'));
     return out;
   }
   const today = dk();
@@ -1904,7 +1915,7 @@ function achData(ser = mySeries()) {
     total: totalXp(), best: ser.best, idx: ser.idx, met: ser.met, maxDay: Math.max(0, ...Object.values(S.days)),
     maxArea: Math.max(0, ...S.areas.map(a => levelInfo(axp(a.id).xp, 25).level)),
     areas3: S.areas.filter(a => levelInfo(axp(a.id).xp, 25).level >= 3).length,
-    missions: S.missions.filter(m => m.status === 'hecha').length
+    missions: S.entries.filter(e => e.kind === 'mision').length + S.missions.filter(m => m.status === 'hecha').length
   };
 }
 // Avisa de los logros recién conseguidos. La primera vez solo memoriza los que ya tenías.
@@ -1994,8 +2005,14 @@ function viewPerfil() {
     h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
   out.push(btn('Compartir mi progreso', () => shareCard('progreso'), { cls: 'ghost block', ico: 'compartir' }));
 
-  // Logros en Perfil
+  // Próximo logro más cercano + Logros en Perfil
+  const nextAch = ACHS.find(a => !a[4](d));
   out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
+    nextAch ? h('div', { class: 'notice info', style: 'display:flex;align-items:center;gap:10px' },
+      h('span', { class: 'aico', vars: { '--c': color(nextAch[3]) } }, icon(nextAch[2])),
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { style: 'font-weight:700;font-size:13.5px' }, 'Próximo: ', nextAch[0], h('span', { class: 'num faint', style: 'margin-left:6px;font-weight:500' }, nextAch[5](d))),
+        h('div', { class: 'small muted' }, nextAch[1]))) : null,
     h('div', { class: 'ach' }, ACHS.map(([name, desc, ic, c, test, prog]) => {
       const on = test(d);
       const left = on ? null : prog(d);
@@ -3435,7 +3452,7 @@ async function toggleHabit(hb, ev, delta = 1) {
       const r = await api.toggleHabit(hb.id, shouldRemove ? -1 : 1);
       if (r && !shouldRemove && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
       return r;
-    }, { reload: false, before, ok: r => !shouldRemove && r && r.xp ? `+${r.xp} XP · ${hb.title}` + (u ? ` (${r.count}/${r.target})` : '') : null, undo: !shouldRemove ? { label: 'Deshacer', run: () => toggleHabit(hb, null, -1) } : null });
+    }, { reload: false, before, ok: r => !shouldRemove && r && r.xp ? `+${r.xp} XP · ${hb.title}` + (u ? ` (${r.count}/${r.target})` : '') : null, undo: r => (!shouldRemove && r && r.xp) ? { label: 'Deshacer', run: () => toggleHabit(hb, null, -1) } : null });
     refreshSoon();
   } catch {
     S.entries = snap.entries;

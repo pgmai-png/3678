@@ -747,8 +747,8 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
 /* ─── v34: landing de producto, bienvenida en 3 pasos, Pro visible y temas Pro ─── */
 /* Landing (viewAuth) */
 body.signed-out main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
-.lp{max-width:1120px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 2px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:22px}
-.lp-hero{display:flex;flex-direction:column;align-items:flex-start;gap:14px}
+.lp{width:100%;max-width:1120px;min-width:0;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 2px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:22px}
+.lp-hero{width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:14px}
 .lp-brand .auth-mark{font-size:30px;letter-spacing:-.05em}
 .lp-badge{display:inline-flex;align-items:center;gap:6px;padding:7px 12px 7px 10px;border-radius:99px;border:1px solid var(--line2);background:color-mix(in srgb,var(--s1) 80%,transparent);font:500 12px/1 var(--f-mono);color:var(--t2);letter-spacing:.01em;font-variant-numeric:tabular-nums}
 .lp-badge sup{font-size:.72em;line-height:0;position:relative;top:-.1em;margin-left:1px;vertical-align:super}
@@ -907,8 +907,16 @@ body.signed-out main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 .burst i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--c,var(--up));animation:burst-out .7s var(--ease) forwards}
 @keyframes burst-out{from{opacity:1;transform:translate(0,0) scale(1)}to{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.3)}}
 .pro-plan.pro-life{grid-column:1/-1;text-align:left;align-items:flex-start}
-.lp-quiz{width:100%;max-width:440px;margin:4px auto;padding:14px;border-radius:18px;background:color-mix(in srgb,var(--s1) 88%,transparent);border:1px solid var(--line2);display:flex;flex-direction:column;gap:10px;text-align:left}
+.pro-plan.pro-life .pro-save{position:static;flex-shrink:0}
+.lp-quiz{width:100%;max-width:100%;min-width:0;margin:4px 0;padding:14px;border-radius:18px;background:color-mix(in srgb,var(--s1) 88%,transparent);border:1px solid var(--line2);display:flex;flex-direction:column;gap:10px;text-align:left;overflow:hidden}
+.lp-quiz .tags{max-width:100%;overflow-x:auto;flex-wrap:wrap}
+.lp-title{max-width:100%;overflow-wrap:anywhere}
 .lp-quiz-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .lp-quiz-top b{font-size:15px}
 .lp-quiz-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .lp-quiz-row .seg{min-width:150px}
+.q-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.q-chips::-webkit-scrollbar{display:none}
+.q-chip{flex:0 0 auto;border:1px solid var(--line);background:var(--s2);color:var(--t2);border-radius:99px;padding:5px 11px;font:600 12px var(--f-body);white-space:nowrap;transition:background-color .16s,color .16s,transform .14s var(--ease)}
+.q-chip:active{transform:scale(.95)}
+@media (hover:hover) and (pointer:fine){.q-chip:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--t1)}}
