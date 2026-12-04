@@ -79,6 +79,7 @@ Abrir http://localhost:8678 → arranca en modo demo (botón «Cargar un ejemplo
 supabase db query --linked -f supabase/tests/test_001.sql   # espera ERROR «TEST_OK …»
 supabase db query --linked -f supabase/tests/test_003.sql
 supabase db query --linked -f supabase/tests/test_004.sql
+supabase db query --linked -f supabase/tests/test_021.sql
 ```
 Se deshacen solas: no dejan datos.
 
@@ -91,6 +92,41 @@ para el navegador).
 
 > GitHub desactiva los workflows programados de un repo público tras 60 días sin actividad. Si eso pasa, el ping
 > se reactiva desde la pestaña *Actions*. Mientras la app se use a diario, Supabase no se pausa de todos modos.
+
+## Cobros con Stripe (Pro)
+
+La función `stripe` ya está desplegada. Mientras no tenga claves, la app muestra «Pagos activándose muy pronto».
+Precios en la app: 4,99 €/mes · 29,99 €/año (7 días gratis, solo la primera vez) · Founder 79,99 € pago único.
+
+**Reglas que aplica el servidor**
+- Pro mientras la suscripción esté `active`, `trialing` o `past_due` (cobro fallido que Stripe aún reintenta).
+- La prueba gratis del anual es solo para quien nunca ha tenido una suscripción.
+- Si ya eres Pro no se puede volver a pagar (salvo pasar de suscripción a Founder; la suscripción antigua se cancela sola).
+- Un Founder nunca pierde Pro por eventos de una suscripción antigua.
+- El webhook es idempotente y, si falla al procesar, Stripe lo reintenta.
+
+**Puesta en marcha — primero en modo test, después en real**
+1. Cuenta de Stripe (España) y, para cobrar de verdad, verificación de identidad y cuenta bancaria.
+2. *Productos* → «3678% Pro» con tres precios: 4,99 € mensual recurrente, 29,99 € anual recurrente y 79,99 € pago único.
+   Decide con tu gestor si los precios **incluyen IVA** (lo habitual para particulares) y si activas *Stripe Tax*
+   (si lo activas, añade el secreto `STRIPE_AUTOMATIC_TAX=1`).
+3. *Configuración → Facturación → Portal de clientes*: permitir cancelar, cambiar tarjeta y ver facturas.
+4. *Configuración → Facturación → Suscripciones y correos*: reintentos inteligentes activados, correos de pago fallido
+   y «si fallan todos los reintentos: cancelar la suscripción».
+5. *Desarrolladores → Webhooks* → endpoint `https://hbbohenhfndohjtkdsyf.supabase.co/functions/v1/stripe` con los eventos
+   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated` y
+   `customer.subscription.deleted`. Copia su *secreto de firma* (`whsec_…`).
+6. Guarda los secretos sin que pasen por el chat (PowerShell, en la carpeta del proyecto; pide cada valor oculto):
+   ```powershell
+   $p = @(); foreach ($n in "STRIPE_SECRET_KEY","STRIPE_WEBHOOK_SECRET","STRIPE_PRICE_MONTHLY","STRIPE_PRICE_ANNUAL","STRIPE_PRICE_LIFETIME") { $s = Read-Host "Pega $n" -AsSecureString; $k = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)); if ($k) { $p += "$n=$k" } }; if ($p) { supabase secrets set @p --project-ref hbbohenhfndohjtkdsyf }; Remove-Variable p, s, k
+   ```
+7. Prueba completa en modo test con la tarjeta `4242 4242 4242 4242`: alta anual con prueba, mensual, Founder,
+   cobro fallido (`4000 0000 0000 0341`), cancelar desde el portal y borrar la cuenta.
+8. Repite los pasos 2-6 en modo real (las claves, precios y webhook de test y de real son distintos).
+
+**Antes de cobrar (legal)**: los Términos deben decir precio, renovación automática, cómo cancelar y el derecho
+de desistimiento de 14 días; revísalos con tu gestor o abogado. Stripe exige también un correo de soporte y una
+política de reembolsos visibles.
 
 ## Pendiente / ideas
 

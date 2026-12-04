@@ -25,3 +25,7 @@ verify_jwt = true
 # El reloj (pg_cron) no tiene sesión: la función comprueba su propio secreto
 [functions.avisos]
 verify_jwt = false
+
+# Stripe no envía JWT en el webhook: lo protege la firma (STRIPE_WEBHOOK_SECRET)
+[functions.stripe]
+verify_jwt = false

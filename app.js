@@ -87,6 +87,7 @@ const ERR = {
   stripe_sin_configurar: 'Pagos activándose muy pronto.',
   sin_suscripcion: 'No hay ninguna suscripción que gestionar.',
   stripe_error: 'No se ha podido conectar con el sistema de pago. Inténtalo en un rato.',
+  ya_pro: 'Ya eres Pro. Para cambiar de plan, entra en «Gestionar suscripción».',
   ia_sin_cuota: 'La IA gratuita está saturada ahora mismo. Prueba en un rato o registra sin IA.',
   ia_sin_configurar: 'La IA no está configurada en el servidor. Registra sin IA.',
   ia_error: 'La IA no ha respondido bien. Inténtalo otra vez.',
@@ -889,7 +890,10 @@ const mySeries = () => {
 };
 // Pro: suscripción activa o en prueba. En la demo se previsualiza con un interruptor local.
 const isPro = () => DEMO ? !!store.get('p3678_demo_pro', false)
-  : !!(S.sub && S.sub.plan === 'pro' && (S.sub.status === 'active' || S.sub.status === 'trialing'));
+  : !!(S.sub && S.sub.plan === 'pro' && ['active', 'trialing', 'past_due'].includes(S.sub.status));
+const payFailed = () => !DEMO && !!(S.sub && S.sub.status === 'past_due');
+// La prueba gratis es solo para quien nunca ha tenido una suscripción (el servidor aplica la misma regla)
+const trialEligible = () => !(S.sub && String(S.sub.subscription_id || '').startsWith('sub_'));
 // En real los +2 de Pro ya vienen en profiles.bonus_freezes (los pone el webhook); en la demo se simulan
 const bonusFreezes = () => clamp(Number(S.me && S.me.bonus_freezes) || 0, 0, 50) + (DEMO && isPro() ? 2 : 0);
 const areaById = id => S.areas.find(a => a.id === id);
@@ -2618,7 +2622,7 @@ function proCard(from) {
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro', proBadge()),
-      h('div', { class: 'small faint' }, pro ? 'Tu suscripción está activa · Gestionar' : PRO.trial + ' días gratis en el plan anual · desde ' + eur(PRO.year / 12) + '/mes')),
+      h('div', { class: 'small faint' }, pro ? (payFailed() ? 'No hemos podido cobrar · Actualiza tu tarjeta' : 'Tu suscripción está activa · Gestionar') : (trialEligible() ? PRO.trial + ' días gratis en el plan anual · ' : '') + 'desde ' + eur(PRO.year / 12) + '/mes')),
     h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
 }
 // Abre Checkout o el portal de cliente. Sin claves de Stripe en el servidor: aviso suave, sin error rojo.
@@ -2656,6 +2660,8 @@ function sheetPro(sh) {
     tema: 'Desbloquea los temas visuales exclusivos Esmeralda y Ámbar.',
     informe: 'Consigue tu informe semanal redactado por la IA con tus puntos fuertes y dónde mejorar.',
   }[sh.reason];
+  const failed = pro && payFailed() ? h('div', { class: 'notice bad', role: 'status' }, h('b', null, 'No hemos podido cobrar tu renovación.'),
+    h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Stripe lo reintentará unos días y mientras tanto sigues siendo Pro. Actualiza tu tarjeta en «Gestionar suscripción» para no perderlo.')) : null;
   const soon = sh.soon ? h('div', { class: 'notice info', role: 'status' }, h('b', null, 'Pagos activándose muy pronto.'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Aún no se puede contratar Pro. Mientras tanto, todo lo demás sigue gratis.')) : null;
   let cta;
   if (DEMO) {
@@ -2664,7 +2670,7 @@ function sheetPro(sh) {
     cta = btn('Gestionar suscripción', () => proGo(sh, 'portal'), { cls: 'block', ico: 'ajustes', busy: ui.busy.pro });
   } else {
     cta = btn(
-      plan === 'year' ? 'Probar ' + PRO.trial + ' días gratis'
+      plan === 'year' ? (trialEligible() ? 'Probar ' + PRO.trial + ' días gratis' : 'Suscribirme por ' + eur(PRO.year) + '/año')
         : plan === 'life' ? 'Desbloquear para siempre · ' + eur(PRO.life)
         : 'Suscribirme por ' + eur(PRO.month) + '/mes',
       () => { track('pro_cta', { plan }); proGo(sh, 'checkout', plan === 'year' ? 'annual' : plan === 'life' ? 'lifetime' : 'monthly'); },
@@ -2687,13 +2693,14 @@ function sheetPro(sh) {
       feat('compartir', 'Temas exclusivos, insignia PRO y PNG limpio', 'Colores Esmeralda/Ámbar, insignia en Liga y tarjetas sin marca de agua.')),
     pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
       opt('month', 'Mensual', eur(PRO.month), 'al mes'),
-      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', PRO.trial + ' días gratis'),
+      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', trialEligible() ? PRO.trial + ' días gratis' : null),
       h('button', { type: 'button', class: 'pro-plan pro-life', 'aria-pressed': plan === 'life' ? 'true' : 'false', onclick: () => { sh.plan = 'life'; renderSheet(); } },
         h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%' },
           h('span', { class: 'mono-label' }, 'Founder · De por vida'),
           h('span', { class: 'pro-save' }, 'Pago único · Sin cuotas')),
         h('b', { class: 'num' }, eur(PRO.life)),
         h('span', { class: 'small faint' }, 'Acceso Pro permanente + 3 comodines extra'))),
+    failed,
     soon,
     cta,
     sh.reason && !pro ? btn('Ahora no', () => { if (sh.onSkip) sh.onSkip(); else closeSheet(); }, { cls: 'block ghost' }) : null,
@@ -3907,11 +3914,30 @@ async function boot() {
     opened = true;
     track('app_open', { standalone: isStandalone(), apk: !!nativeApp(), cached: !!cached });
     claimRef();
-    if (proReturn === 'ok') { toast('¡Bienvenido a Pro! Se activa en unos segundos.', 'good'); setTimeout(() => quiet(loadAll().then(render)), 5000); }
+    if (proReturn === 'ok') confirmPro();
+    else if (proReturn === 'cancel') toast('Pago cancelado. No se ha cobrado nada.');
   }
   if (!openPendingJoin()) maybeAskNotif();
 }
 let opened = false;
+// Tras pagar, Stripe avisa al servidor por webhook en segundos. Se consulta hasta 10 veces (≈40 s).
+async function confirmPro() {
+  if (isPro()) { toast('¡Ya eres Pro!', 'good'); return; }
+  toast('Pago recibido. Activando tu Pro…', 'good');
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, i < 3 ? 2500 : 5000));
+    try { await loadAll(); } catch { continue; }
+    if (isPro()) {
+      render(); haptic('success');
+      track('pro_active', { tries: i + 1 });
+      openSheet({ type: 'pro' });
+      toast('¡Ya eres Pro! Gracias por apoyar 3678%.', 'good');
+      return;
+    }
+  }
+  render();
+  toast('Tu pago está confirmado. Pro se activará en cuanto Stripe nos avise; si en unos minutos no lo ves, cierra y abre la app.');
+}
 // Invitación de liga guardada (sobrevive a la confirmación por email: el enlace del correo pierde ?liga=)
 const JOIN_TTL = 7 * 864e5;
 function openPendingJoin() {
