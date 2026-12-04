@@ -206,8 +206,11 @@ function remoteApi() {
   let refreshing = null;
   const save = v => { sess = v; v ? store.set('p3678_s', v) : store.del('p3678_s'); };
 
-  async function call(path, { method = 'GET', body, auth = true, headers = {}, _retried = false } = {}) {
-    if (auth && sess && sess.expires_at && sess.expires_at * 1000 - Date.now() < 60000) await refresh();
+  async function call(path, { method = 'GET', body, auth = true, headers = {}, _retried = false, _netRetried = false } = {}) {
+    if (auth && sess && sess.expires_at && sess.expires_at * 1000 - Date.now() < 60000) {
+      const ref = await refresh();
+      if (ref === 'dead') { save(null); onSessionLost(); throw new AppError(ERR.sesion); }
+    }
     const hd = { 'Content-Type': 'application/json', apikey: KEY, ...headers };
     hd.Authorization = 'Bearer ' + (auth && sess ? sess.access_token : KEY);
     const ac = new AbortController();
@@ -215,13 +218,27 @@ function remoteApi() {
     const timer = setTimeout(() => ac.abort(), ms);
     let r, text;
     try { r = await fetch(URL + path, { method, headers: hd, body: body ? JSON.stringify(body) : undefined, signal: ac.signal }); text = await r.text(); }
-    catch (err) { throw new AppError(err && err.name === 'AbortError' ? 'La conexión tarda demasiado. Inténtalo de nuevo.' : ERR.red); }
+    catch (err) {
+      clearTimeout(timer);
+      const isRead = method === 'GET' || path.startsWith('/rest/v1/rpc/my_');
+      if (isRead && !_netRetried && (!err || err.name !== 'AbortError')) {
+        await new Promise(res => setTimeout(res, 350));
+        return await call(path, { method, body, auth, headers, _retried, _netRetried: true });
+      }
+      throw new AppError(err && err.name === 'AbortError' ? 'La conexión tarda demasiado. Inténtalo de nuevo.' : ERR.red);
+    }
     finally { clearTimeout(timer); }
+    if ((r.status === 502 || r.status === 503 || r.status === 504) && (method === 'GET' || path.startsWith('/rest/v1/rpc/my_')) && !_netRetried) {
+      await new Promise(res => setTimeout(res, 400));
+      return await call(path, { method, body, auth, headers, _retried, _netRetried: true });
+    }
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
     if (r.status === 401 && auth && sess && !_retried) {
-      if (await refresh()) return await call(path, { method, body, auth, headers, _retried: true });
-      save(null); onSessionLost(); throw new AppError(ERR.sesion);
+      const ref = await refresh();
+      if (ref === 'ok') return await call(path, { method, body, auth, headers, _retried: true, _netRetried });
+      if (ref === 'dead') { save(null); onSessionLost(); throw new AppError(ERR.sesion); }
+      throw new AppError(ERR.red);
     }
     if (!r.ok) {
       const msg = data && (data.error_description || data.msg || data.message || (data.error && data.error.message) || data.error);
@@ -232,14 +249,23 @@ function remoteApi() {
     return data;
   }
   function refresh() {
-    if (!sess || !sess.refresh_token) return Promise.resolve(false);
+    if (!sess || !sess.refresh_token) return Promise.resolve('dead');
     return refreshing || (refreshing = (async () => {
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), 12000);
       try {
-        const r = await fetch(URL + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY }, body: JSON.stringify({ refresh_token: sess.refresh_token }) });
-        const d = await r.json();
-        if (d.access_token) { save(d); return true; }
-        return false;
-      } catch { return false; } finally { refreshing = null; }
+        const r = await fetch(URL + '/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY },
+          body: JSON.stringify({ refresh_token: sess.refresh_token }), signal: ac.signal
+        });
+        const d = await r.json().catch(() => ({}));
+        if (d.access_token) {
+          if (!d.expires_at && d.expires_in) d.expires_at = Math.floor(Date.now() / 1000) + Number(d.expires_in);
+          save(d);
+          return 'ok';
+        }
+        return (r.status === 400 || r.status === 401) ? 'dead' : 'net';
+      } catch { return 'net'; } finally { clearTimeout(t); refreshing = null; }
     })());
   }
   const rest = (p, o) => call('/rest/v1' + p, o);
@@ -296,7 +322,8 @@ function remoteApi() {
     },
     deleteArea: id => rest('/areas?id=eq.' + id, { method: 'DELETE' }),
     async saveHabit(x) {
-      const row = { area_id: x.area_id, title: x.title, xp: x.xp, days: x.days || 127, weekly_target: x.weekly_target || null };
+      const row = { area_id: x.area_id, title: x.title, days: x.days || 127, weekly_target: x.weekly_target || null };
+      if (!x.id) row.xp = x.xp;
       if (x.id) return one(await rest('/habits?id=eq.' + x.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
       return one(await rest('/habits', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
     },
