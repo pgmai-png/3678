@@ -374,6 +374,9 @@ function remoteApi() {
       await rpc('send_nudge', { p_league: league, p_to: to });
       call('/functions/v1/avisos', { method: 'POST', body: { action: 'nudge', league_id: league, to_user: to } }).catch(() => {});
     },
+    leaguePulse: (xpAdded, justMet) => (xpAdded > 0 || justMet)
+      ? call('/functions/v1/avisos', { method: 'POST', body: { action: 'league_pulse', xp_added: xpAdded, just_met: !!justMet } }).catch(() => {})
+      : Promise.resolve(),
     addPunishment: (league, text) => rest('/punishments', { method: 'POST', body: { league_id: league, text, added_by: me() } }),
     removePunishment: id => rest('/punishments?id=eq.' + id, { method: 'DELETE' }),
     spin: league => rpc('spin_punishment', { p_league: league }),
@@ -732,6 +735,7 @@ function demoApi() {
     pushKey() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
     pushTest() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
     savePush() { fail('Las notificaciones solo funcionan con la app conectada, no en la demo.'); },
+    leaguePulse: async () => {},
     async setReminder(on, hour) { await wait(); Object.assign(D.profile, { remind: on, remind_hour: hour }); save(); return D.profile; },
     async signOut() { /* en demo no hay sesión */ },
     // Datos de ejemplo para ver la app funcionando de inmediato
@@ -982,11 +986,15 @@ async function act(key, fn, { reload = true, league = false, before: given, ok, 
   if (ui.busy[key]) return;
   ui.busy[key] = true; ui.saving++; paintSync(); render();
   const before = given || { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
+  const beforeTodayXp = mySeries().todayXp;
   try {
     const r = await fn();
     if (reload) await loadAll();
     if (league || ui.tab === 'liga') await loadLeague().catch(() => {});
     const ser = mySeries();
+    const xpGain = Math.max(0, ser.todayXp - beforeTodayXp);
+    const justMet = ser.todayMet && !before.met;
+    if (S.leagues.length && (xpGain > 0 || justMet)) quiet(api.leaguePulse(xpGain, justMet));
     const lv = levelInfo(totalXp(), 60).level;
     const u = undo ? undo(r) : null;
     let said = true;
@@ -2206,8 +2214,8 @@ function reminderCard() {
          btn('Desactivar', () => act('rm', async () => { if (apk) apk.cancelDailyReminder(); return api.setReminder(false, hour); }, { ok: 'Recordatorio desactivado' }).catch(() => {}), { cls: 'line sm', busy: ui.busy.rm })]
       : btn('Activar recordatorio', () => enableReminder(Number(sel.value)), { ico: 'reloj', busy: ui.busy.rm }))];
   return h('section', { class: 'card' },
-    h('div', { class: 'card-name' }, 'Recordatorio diario'),
-    h('p', { class: 'small muted' }, 'Una notificación a la hora que elijas, solo si ese día aún no has llegado a tu mínimo. Si ya has sumado el 1%, no te molesta.'),
+    h('div', { class: 'card-name' }, 'Recordatorio y avisos de Liga'),
+    h('p', { class: 'small muted' }, 'Aviso diario a tu hora si aún no llegas al 1%, más alertas si alguien te adelanta, cumple su 1% o te da un toque en tu liga.'),
     body);
 }
 function enableReminder(hour) {

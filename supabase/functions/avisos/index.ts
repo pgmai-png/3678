@@ -153,6 +153,60 @@ Deno.serve(async (req) => {
       }));
     }
 
+    if (action === "league_pulse") {
+      const auth = req.headers.get("Authorization") ?? "";
+      const asUser = createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+      const { data: { user } } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+      if (!user) return json({ error: "sin_sesion" }, 401);
+      const xpAdded = Math.max(0, Math.min(250, Math.round(Number(body.xp_added ?? 0) || 0)));
+      const justMet = Boolean(body.just_met);
+      if (!xpAdded && !justMet) return json({ sent: 0 });
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const { data: rows, error } = await admin.rpc("league_alert_targets", { p_actor: user.id, p_day: today });
+      if (error) throw error;
+      const grouped = new Map<string, { row: Record<string, unknown>; subs: Sub[] }>();
+      for (const r of rows ?? []) {
+        const k = `${r.user_id}:${r.league_id}`;
+        const g = grouped.get(k) ?? { row: r, subs: [] };
+        g.subs.push({ endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth });
+        grouped.set(k, g);
+      }
+      let sent = 0;
+      for (const { row, subs } of grouped.values()) {
+        const actorXp = Number(row.actor_month_xp ?? 0);
+        const targetXp = Number(row.target_month_xp ?? 0);
+        const isOvertake = xpAdded > 0 && actorXp > targetXp && (actorXp - xpAdded) <= targetXp;
+        const isMet1 = !isOvertake && justMet && !row.target_today_met;
+        if (!isOvertake && !isMet1) continue;
+        const kind = isOvertake ? "overtake" : "met1";
+        const { data: logged } = await admin.from("league_push_log")
+          .upsert(
+            { user_id: row.user_id, league_id: row.league_id, actor_id: user.id, kind, day: today },
+            { onConflict: "user_id,league_id,actor_id,kind,day", ignoreDuplicates: true },
+          )
+          .select("id");
+        if (!logged?.length) continue;
+        const actorName = String(row.actor_name ?? "Un rival");
+        const leagueName = String(row.league_name ?? "tu liga");
+        const payload = isOvertake
+          ? {
+              title: `¡${actorName} te acaba de adelantar!`,
+              body: `Te ha pasado en «${leagueName}» (${actorXp} vs ${targetXp} XP). ¡Recupéralo hoy!`,
+              url: SITE + "#liga",
+              tag: "overtake-" + row.league_id,
+            }
+          : {
+              title: `${actorName} ya sumó su 1% hoy`,
+              body: `En «${leagueName}» ya van cumpliendo. ¿Vas a dejar pasar tu +1% de hoy?`,
+              url: SITE,
+              tag: "met1-" + row.league_id,
+            };
+        const res = await send(subs, payload);
+        sent += res.sent;
+      }
+      return json({ sent });
+    }
+
     return json({ error: "accion" }, 400);
   } catch (e) {
     console.error(e);
