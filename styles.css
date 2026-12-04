@@ -887,5 +887,23 @@ body.signed-out main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 @media (prefers-reduced-motion:reduce){
   .lp-in,.lp-panel.open,.lp-ia-bar i,.ob-bar i{animation:none!important}
   .lp-wheel{animation:none}
-  .lp-feat,.lp-feat:hover,.ob-reto,.ob-reto:active,.pro-pill,.hero-share{transform:none!important;transition:none!important}
+  .lp-feat,.lp-feat:hover,.ob-reto,.ob-reto:active,.pro-pill,.hero-share,.next-step{transform:none!important;transition:none!important}
+  .burst{display:none}
 }
+
+/* ─── v11: curva interactiva, siguiente paso, burst +1% y Founder Lifetime ─── */
+.chart{touch-action:pan-y}
+.chart-dot{position:absolute;width:10px;height:10px;border-radius:50%;background:var(--hero-ink);box-shadow:0 0 0 4px var(--hero-3);pointer-events:none}
+.chart-guide{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed rgba(255,255,255,.55);pointer-events:none}
+.chart-tip{position:absolute;top:-6px;right:4px;padding:4px 9px;border-radius:8px;background:rgba(7,10,21,.84);border:1px solid rgba(155,190,255,.3);font:600 11px var(--f-mono);color:#fff;pointer-events:none;white-space:nowrap;backdrop-filter:blur(8px)}
+.next-step{display:flex;align-items:center;gap:8px;width:100%;padding:10px 13px;border-radius:12px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));background:color-mix(in srgb,var(--accent) 10%,var(--s2));color:var(--t1);font-size:13.5px;text-align:left;transition:transform .14s var(--ease),border-color .18s}
+.next-step:active{transform:scale(.98)}
+.next-step svg{width:15px;height:15px;flex:0 0 auto;color:var(--accent);fill:none;stroke:currentColor;stroke-width:2}
+.next-step span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.next-step em{font-style:normal;font-weight:700;color:var(--accent);white-space:nowrap}
+@media (hover:hover) and (pointer:fine){.next-step:hover{border-color:var(--accent);transform:translateY(-1px)}}
+.today-row{position:relative}
+.burst{position:absolute;right:48px;top:14px;width:0;height:0;pointer-events:none;z-index:2}
+.burst i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--c,var(--up));animation:burst-out .7s var(--ease) forwards}
+@keyframes burst-out{from{opacity:1;transform:translate(0,0) scale(1)}to{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.3)}}
+.pro-plan.pro-life{grid-column:1/-1;text-align:left;align-items:flex-start}

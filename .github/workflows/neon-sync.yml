@@ -1,0 +1,23 @@
+name: Neon Analytics Sync
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sincronizar KPIs anonimizados hacia Neon
+        if: ${{ secrets.CRON_SECRET != '' }}
+        run: |
+          URL=$(grep -oE "supabaseUrl: '[^']+'" config.js | cut -d"'" -f2)
+          curl -sS -X POST "$URL/functions/v1/neon-sync" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            -d '{}'

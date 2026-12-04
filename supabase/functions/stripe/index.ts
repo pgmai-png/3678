@@ -90,8 +90,30 @@ Deno.serve(async (req) => {
     if (dup) return json({ received: true, duplicate: true });
 
     const obj = evt.data?.object ?? {};
-    if (evt.type === "checkout.session.completed" && obj.subscription) {
-      await syncSubFromStripe(admin, String(obj.subscription), String(obj.client_reference_id || obj.metadata?.user_id || ""));
+    if (evt.type === "checkout.session.completed") {
+      if (obj.subscription) {
+        await syncSubFromStripe(admin, String(obj.subscription), String(obj.client_reference_id || obj.metadata?.user_id || ""));
+      } else if (obj.mode === "payment" && obj.payment_status === "paid") {
+        const uid = String(obj.client_reference_id || obj.metadata?.user_id || "");
+        if (uid) {
+          await admin.from("subscriptions").upsert({
+            user_id: uid,
+            plan: "pro",
+            status: "active",
+            provider: "stripe",
+            customer_id: String(obj.customer || ""),
+            subscription_id: String(obj.id || ""),
+            price_cents: Number(obj.amount_total || 7999),
+            billing_interval: "lifetime",
+            current_period_end: null,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: "user_id" });
+          const { data: prof } = await admin.from("profiles").select("bonus_freezes").eq("id", uid).maybeSingle();
+          if (prof && (prof.bonus_freezes ?? 0) < 3) {
+            await admin.from("profiles").update({ bonus_freezes: 3 }).eq("id", uid);
+          }
+        }
+      }
     } else if (evt.type?.startsWith("customer.subscription.") && obj.id) {
       await syncSubFromStripe(admin, String(obj.id), String(obj.metadata?.user_id || ""));
     }
@@ -110,22 +132,24 @@ Deno.serve(async (req) => {
     const action = String(body.action ?? "");
 
     if (action === "checkout") {
-      const plan = body.plan === "monthly" ? "monthly" : "annual";
-      const priceId = plan === "monthly" ? env("STRIPE_PRICE_MONTHLY") : env("STRIPE_PRICE_ANNUAL");
+      const plan = body.plan === "monthly" ? "monthly" : body.plan === "lifetime" ? "lifetime" : "annual";
+      const priceId = plan === "monthly" ? env("STRIPE_PRICE_MONTHLY")
+        : plan === "lifetime" ? env("STRIPE_PRICE_LIFETIME")
+        : env("STRIPE_PRICE_ANNUAL");
       if (!priceId) return json({ error: "stripe_sin_configurar" }, 503);
 
       const { data: sub } = await admin.from("subscriptions").select("customer_id").eq("user_id", user.id).maybeSingle();
       const p = new URLSearchParams({
-        mode: "subscription",
+        mode: plan === "lifetime" ? "payment" : "subscription",
         "line_items[0][price]": priceId,
         "line_items[0][quantity]": "1",
         success_url: SITE + "?pro=ok",
         cancel_url: SITE + "?pro=cancel",
         client_reference_id: user.id,
         "metadata[user_id]": user.id,
-        "subscription_data[metadata][user_id]": user.id,
         allow_promotion_codes: "true",
       });
+      if (plan !== "lifetime") p.set("subscription_data[metadata][user_id]", user.id);
       if (plan === "annual") p.set("subscription_data[trial_period_days]", "7");
       if (sub?.customer_id) p.set("customer", sub.customer_id);
       else if (user.email) p.set("customer_email", user.email);

@@ -1085,7 +1085,7 @@ function field(labelText, control, id) { return h('div', { class: 'field' }, h('
 function emptyBox(title, text, action) { return h('div', { class: 'empty' }, h('b', null, title), text ? h('span', null, text) : null, action || null); }
 function skeleton() { return [h('div', { class: 'sk', style: 'height:250px;border-radius:22px' }), h('div', { class: 'sk', style: 'height:140px' }), h('div', { class: 'sk', style: 'height:180px' })]; }
 
-// ─── Gráfico del índice ──────────────────────────────────────────────────────
+// ─── Gráfico del índice (interactivo: desliza para inspeccionar cualquier día) ───
 function indexChart(ser) {
   const pts = [1, ...ser.list.map(p => p.idx)];
   const N = pts.length - 1;
@@ -1108,8 +1108,50 @@ function indexChart(ser) {
     s('path', { d: line(pts) + ` L${x(N)} ${H} L0 ${H} Z`, fill: `url(#${gid})` }),
     s('path', { class: 'ideal', d: line(ideal), 'vector-effect': 'non-scaling-stroke' }),
     s('path', { class: 'mine', d: line(pts), 'vector-effect': 'non-scaling-stroke' }));
-  const dot = h('span', { style: `position:absolute;width:10px;height:10px;border-radius:50%;background:var(--hero-ink);box-shadow:0 0 0 4px var(--hero-3);left:calc(${x(N) / W * 100}% - 5px);top:calc(${y(pts[N]) / H * 100}% - 5px)` });
-  return h('div', { class: 'chart' }, svg, dot);
+  const dot = h('span', { class: 'chart-dot', style: `left:calc(${x(N) / W * 100}% - 5px);top:calc(${y(pts[N]) / H * 100}% - 5px)` });
+  const guide = h('i', { class: 'chart-guide', hidden: true });
+  const tip = h('div', { class: 'chart-tip', hidden: true });
+  const wrap = h('div', { class: 'chart' }, svg, guide, dot, tip);
+
+  if (N >= 1) {
+    let dragging = false, moved = false, startX = 0;
+    const setAt = idx => {
+      const i = clamp(idx, 0, N);
+      const px = x(i) / W * 100, py = y(pts[i]) / H * 100;
+      dot.style.left = `calc(${px}% - 5px)`;
+      dot.style.top = `calc(${py}% - 5px)`;
+      guide.style.left = px + '%';
+      guide.hidden = false;
+      const p = i === 0 ? null : ser.list[i - 1];
+      tip.textContent = p ? `${dateLabel(p.k)} · ${pct(p.idx)}% · ${p.xp} XP` : 'Inicio · +0,0%';
+      tip.hidden = false;
+    };
+    const reset = () => {
+      guide.hidden = true; tip.hidden = true;
+      dot.style.left = `calc(${x(N) / W * 100}% - 5px)`;
+      dot.style.top = `calc(${y(pts[N]) / H * 100}% - 5px)`;
+    };
+    const pickFromX = clientX => {
+      const r = wrap.getBoundingClientRect();
+      const ratio = clamp((clientX - r.left) / (r.width || 1), 0, 1);
+      setAt(Math.round(ratio * N));
+    };
+    wrap.addEventListener('pointerdown', e => {
+      dragging = true; moved = false; startX = e.clientX;
+      try { wrap.setPointerCapture(e.pointerId); } catch {}
+      pickFromX(e.clientX);
+    });
+    wrap.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      if (Math.abs(e.clientX - startX) > 6) moved = true;
+      pickFromX(e.clientX);
+    });
+    const end = () => { if (!dragging) return; dragging = false; reset(); };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+    wrap.addEventListener('click', e => { if (moved) { e.stopPropagation(); moved = false; } });
+  }
+  return wrap;
 }
 
 // ─── Vistas ──────────────────────────────────────────────────────────────────
@@ -1271,11 +1313,21 @@ function viewHoy() {
   const jChip = ser.todayMet ? justAnim('daymet', 700) : null;
   const meter = h('div', { class: 'meter' + (ser.todayMet ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': goal, 'aria-valuenow': Math.min(goal, ser.todayXp), 'aria-label': 'XP de hoy frente al mínimo diario' }, h('i'));
   grow(meter.firstChild, 'today', ser.todayXp / goal * 100);
-  out.push(h('section', { class: 'today' },
+  const tday = dk();
+  const allHabits = S.habits.filter(x => areaById(x.area_id));
+  const nextReto = !ser.todayMet && allHabits.find(x => (retoUnit(x) || onDay(x.days, tday)) && !habitDone(x.id, tday));
+  const nextMis = !ser.todayMet && !nextReto && S.missions.find(m => m.status === 'activa' && m.kind === 'diaria' && !missionDoneInPeriod(m, tday) && areaById(m.area_id));
+  const nextChip = nextReto
+    ? h('button', { type: 'button', class: 'next-step', onclick: ev => toggleHabit(nextReto, ev, 1) }, icon('chispa'), h('span', null, 'Siguiente: ', h('b', null, nextReto.title)), h('em', { class: 'num' }, '+' + nextReto.xp + ' →'))
+    : nextMis
+      ? h('button', { type: 'button', class: 'next-step', onclick: ev => act('m' + nextMis.id, () => api.completeMission(nextMis.id).then(r => { if (r && r.xp > 0) popXp(ev, r.xp); return r; })).catch(() => {}) }, icon('chispa'), h('span', null, 'Siguiente: ', h('b', null, nextMis.title)), h('em', { class: 'num' }, '+' + nextMis.xp + ' →'))
+      : null;
+  const todayCard = h('section', { class: 'today' },
     h('div', { class: 'today-row' },
       h('div', { class: 'today-xp' }, xpEl, h('span', null, ' / ' + goal + ' XP hoy')),
       ser.todayMet ? h('span', { class: 'chip good' + (jChip ? ' just' : ''), vars: jChip }, icon('check'), '1% sumado') : h('span', { class: 'chip' }, 'Faltan ', h('b', null, left), ' XP')),
     meter,
+    nextChip,
     h('div', { class: 'chips' },
       h('span', { class: 'chip streak' + (streakTier(ser.streak) ? ' s' + streakTier(ser.streak) : '') }, icon('llama'), 'Racha ', h('b', null, ser.streak), ser.streak === 1 ? ' día' : ' días'),
       streakRisk(ser) ? h('span', { class: 'chip bad risk', role: 'status' }, icon('reloj'), 'Racha en riesgo') : null,
@@ -1283,7 +1335,22 @@ function viewHoy() {
       ser.todayXp >= DAY_CAP - 60 ? h('span', { class: 'chip bad' }, 'Tope: ' + (DAY_CAP - ser.todayXp) + ' XP') : null),
     h('div', { class: 'strip', 'aria-label': 'Últimos 21 días (toca un día para ver detalle)' }, strip),
     stripReadout,
-    h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy'))));
+    h('div', { class: 'strip-legend' }, h('span', null, 'Hace 3 semanas'), h('span', { class: 'key' }, h('i', { class: 'met' }), 'Cumplido', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado'), h('span', null, 'Hoy')));
+  if (jChip && !reduceMotion()) {
+    requestAnimationFrame(() => {
+      const box = todayCard.querySelector('.today-row');
+      if (!box) return;
+      const b = h('div', { class: 'burst', 'aria-hidden': 'true' });
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2;
+        const dist = 28 + (i % 3) * 14;
+        b.append(h('i', { vars: { '--tx': (Math.cos(ang) * dist).toFixed(1) + 'px', '--ty': (Math.sin(ang) * dist).toFixed(1) + 'px', '--c': i % 2 ? 'var(--up)' : '#58B8FF' } }));
+      }
+      box.append(b);
+      setTimeout(() => b.remove(), 750);
+    });
+  }
+  out.push(todayCard);
 
   out.push(dayHoursChart());
 
@@ -1573,7 +1640,7 @@ function viewLiga() {
       h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
     h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), 'data-flip': lg.id + ':' + r.user_id, vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
       h('span', { class: 'p' }, i + 1),
-      h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username), r.isMe ? proBadge() : null),
+      h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username), r.isMe ? proBadge() : null, rows.length >= 2 && i === rows.length - 1 ? h('span', { class: 'pledge-tag' }, 'Ruleta') : null),
       h('span', { class: 'x' }, r.mxp),
       h('div', { class: 'b' }, bar(r.mxp / top * 100, color(r.color), 'lane' + r.user_id),
         h('div', { class: 'meta' }, h('span', { class: r.idx >= 1 ? 'up' : 'down' }, 'Índice ' + pct(r.idx) + '%'), h('span', null, 'Racha ' + r.streak), h('span', null, r.todayMet ? 'Hoy cumplido' : 'Hoy pendiente')))))),
@@ -2360,7 +2427,7 @@ async function shareCard(kind, data) {
 // ─── 3678% Pro (Stripe vía Edge Function «stripe») ───────────────────────────
 // Solo se anuncian ventajas que existen de verdad: cuota IA 30/día (servidor), informe semanal,
 // +2 comodines (webhook → bonus_freezes), insignia y tarjetas sin marca de agua.
-const PRO = { month: 4.99, year: 29.99, trial: 7, aiFree: 10, aiPro: 30 };
+const PRO = { month: 4.99, year: 29.99, life: 79.99, trial: 7, aiFree: 10, aiPro: 30 };
 const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const proBadge = () => isPro() ? h('span', { class: 'pro-badge', 'aria-label': 'Pro' }, 'PRO') : null;
 function openPro(from) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year' }); }
@@ -2414,7 +2481,13 @@ function sheetPro(sh) {
   } else if (pro) {
     cta = btn('Gestionar suscripción', () => proGo(sh, 'portal'), { cls: 'block', ico: 'ajustes', busy: ui.busy.pro });
   } else {
-    cta = btn(plan === 'year' ? 'Probar ' + PRO.trial + ' días gratis' : 'Suscribirme por ' + eur(PRO.month) + '/mes', () => { track('pro_cta', { plan }); proGo(sh, 'checkout', plan === 'year' ? 'annual' : 'monthly'); }, { cls: 'block', ico: 'chispa', busy: ui.busy.pro });
+    cta = btn(
+      plan === 'year' ? 'Probar ' + PRO.trial + ' días gratis'
+        : plan === 'life' ? 'Desbloquear para siempre · ' + eur(PRO.life)
+        : 'Suscribirme por ' + eur(PRO.month) + '/mes',
+      () => { track('pro_cta', { plan }); proGo(sh, 'checkout', plan === 'year' ? 'annual' : plan === 'life' ? 'lifetime' : 'monthly'); },
+      { cls: 'block', ico: 'chispa', busy: ui.busy.pro }
+    );
   }
   const end = S.sub && S.sub.current_period_end ? dateLabel(dk(new Date(S.sub.current_period_end))) : '';
   return [head('3678% Pro'),
@@ -2431,7 +2504,13 @@ function sheetPro(sh) {
       feat('compartir', 'Tarjetas sin marca de agua', 'Comparte tu progreso en PNG limpio.')),
     pro ? null : h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
       opt('month', 'Mensual', eur(PRO.month), 'al mes'),
-      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', PRO.trial + ' días gratis')),
+      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%', PRO.trial + ' días gratis'),
+      h('button', { type: 'button', class: 'pro-plan pro-life', 'aria-pressed': plan === 'life' ? 'true' : 'false', onclick: () => { sh.plan = 'life'; renderSheet(); } },
+        h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%' },
+          h('span', { class: 'mono-label' }, 'Founder · De por vida'),
+          h('span', { class: 'pro-save' }, 'Pago único · Sin cuotas')),
+        h('b', { class: 'num' }, eur(PRO.life)),
+        h('span', { class: 'small faint' }, 'Acceso Pro permanente + 3 comodines extra'))),
     soon,
     cta,
     sh.reason && !pro ? btn('Ahora no', () => { if (sh.onSkip) sh.onSkip(); else closeSheet(); }, { cls: 'block ghost' }) : null,
