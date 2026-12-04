@@ -418,7 +418,7 @@ function demoApi() {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
     const t = today();
-    const expires_on = pledge ? (kind === 'diaria' ? t : kind === 'semanal' ? endOfWeek(t) : endOfMonth(t)) : '2099-12-31';
+    const expires_on = '2099-12-31';
     const target_days = kind === 'reto' ? daysInMonth(t) : 1;
     const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, target_days, progress_days: [], status: 'activa', expires_on, done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
@@ -842,8 +842,31 @@ function dayReadoutText(k, p) {
 const totalXp = () => Object.values(S.days).reduce((a, b) => a + b, 0);
 const mySeries = () => {
   const t = dk(), pen = {};
-  for (const m of S.missions) if (m.pledge && m.status === 'activa' && m.expires_on < t) pen[m.expires_on] = (pen[m.expires_on] || 0) + 1;
-  return computeSeries(S.days, S.me ? dk(new Date(S.me.created_at)) : t, DAY_GOAL, t, pen, bonusFreezes());
+  const started = S.me ? dk(new Date(S.me.created_at)) : t;
+  const doneDaysByM = {};
+  for (const e of S.entries) if (e.mission_id) (doneDaysByM[e.mission_id] || (doneDaysByM[e.mission_id] = [])).push(e.day);
+  for (const m of S.missions) {
+    if (!m.pledge || m.status !== 'activa') continue;
+    const cDay = m.created_at ? dk(new Date(m.created_at)) : t;
+    const from = cDay > started ? cDay : started;
+    const days = doneDaysByM[m.id] || [];
+    if (m.kind === 'diaria') {
+      for (let k = from; k < t; k = addDays(k, 1)) {
+        if (!days.includes(k)) pen[k] = (pen[k] || 0) + 1;
+      }
+    } else if (m.kind === 'semanal') {
+      for (let sun = endOfWeek(from); sun < t; sun = addDays(sun, 7)) {
+        const ws = weekStart(sun);
+        if (!days.some(d => d >= ws && d <= sun)) pen[sun] = (pen[sun] || 0) + 1;
+      }
+    } else {
+      for (let me = endOfMonth(from); me < t; me = endOfMonth(addDays(me, 1))) {
+        const ms = monthStart(me);
+        if (!days.some(d => d >= ms && d <= me)) pen[me] = (pen[me] || 0) + 1;
+      }
+    }
+  }
+  return computeSeries(S.days, started, DAY_GOAL, t, pen, bonusFreezes());
 };
 // Pro: suscripción activa o en prueba. En la demo se previsualiza con un interruptor local.
 const isPro = () => DEMO ? !!store.get('p3678_demo_pro', false)
@@ -1385,10 +1408,7 @@ function gapLine(rows) {
 function missionRow(m) {
   const a = areaById(m.area_id);
   const t = dk();
-  const left = diffDays(t, m.expires_on);
-  const exp = m.pledge
-    ? (left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días')
-    : (m.kind === 'diaria' ? 'Todos los días' : m.kind === 'semanal' ? 'Cada semana' : 'Cada mes');
+  const exp = m.kind === 'diaria' ? 'Todos los días' : m.kind === 'semanal' ? 'Cada semana' : 'Cada mes';
   const isChallenge = m.kind === 'reto' || (m.target_days || 1) > 1;
   const target = isChallenge ? (m.pledge ? (m.target_days || 30) : daysInMonth(t)) : 1;
   const pDays = Array.isArray(m.progress_days) ? (m.pledge ? m.progress_days : m.progress_days.filter(d => d >= monthStart(t))) : [];
@@ -1420,7 +1440,7 @@ function missionRow(m) {
       isChallenge ? h('div', { class: 'reto-prog' },
         bar(cnt / target * 100, accentC, 'ret' + m.id),
         h('span', { class: 'num' }, cnt + '/' + target + ' días' + (todayDone ? ' · Hoy ✓' : ''))) : null,
-      h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (m.pledge && left <= 0 ? ' soon' : '') }, exp))),
+      h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' }, exp))),
     h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
       h('span', { class: 'row-xp' }, '+' + m.xp),
       m.pledge ? null : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
@@ -1433,7 +1453,7 @@ function viewMisiones() {
   if (ui.misCat !== 'all' && ui.misCat !== '__none__' && !areaCats.includes(ui.misCat)) ui.misCat = 'all';
   const filteredArea = ui.misArea !== 'all' ? genArea : null;
   const active = S.missions.filter(m => {
-    if (m.status !== 'activa' || (m.pledge && m.expires_on < t) || !areaById(m.area_id)) return false;
+    if (m.status !== 'activa' || !areaById(m.area_id)) return false;
     if (filteredArea && m.area_id !== filteredArea.id) return false;
     if (ui.misCat === '__none__') return !m.category;
     if (ui.misCat !== 'all') return m.category === ui.misCat;
@@ -1477,9 +1497,8 @@ function viewMisiones() {
     h('div', { class: 'actions' },
       btn('Generar con IA', () => act('gen', async () => { await api.ia('misiones', { area_id: genArea.id, category: selectedCat }); toast('3 misiones nuevas en ' + genArea.name + (selectedCat ? ' · ' + selectedCat : '')); }).catch(() => {}), { busy: ui.busy.gen, ico: 'chispa' }),
       btn('A mano', () => openSheet({ type: 'mission', area: genArea.id, category: selectedCat }), { cls: 'ghost' }))));
-  const pledges = active.filter(m => m.pledge);
+  const pledges = active.filter(m => m.pledge).sort((a, b) => Number(missionDoneInPeriod(a, t)) - Number(missionDoneInPeriod(b, t)));
   const normal = active.filter(m => !m.pledge);
-  const missedPledges = S.missions.filter(m => m.pledge && m.status === 'activa' && m.expires_on < t && (!filteredArea || m.area_id === filteredArea.id)).slice(0, 6);
   let any = false;
   if (pledges.length) {
     any = true;
@@ -1493,8 +1512,6 @@ function viewMisiones() {
     out.push(h('section', { class: 'sec' }, secHead(title, h('span', { class: 'mono-label' }, list.length)), h('div', { class: 'list' }, list.map(missionRow))));
   }
   if (!any) out.push(emptyBox('No hay misiones activas', S.areas.length ? 'Genera unas cuantas con IA o crea una a mano.' : 'Crea primero una habilidad.'));
-  if (missedPledges.length) out.push(h('details', null, h('summary', { class: 'down' }, 'Compromisos incumplidos (' + missedPledges.length + ')'),
-    h('div', { class: 'list' }, missedPledges.map(m => h('div', { class: 'row pledge' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, m.title), h('div', { class: 'row-meta' }, h('span', { class: 'pledge-tag' }, '−1%'), h('span', null, 'Caducó ' + dateLabel(m.expires_on)))), h('span', { class: 'row-xp down' }, '−1%'))))));
   if (done.length) out.push(h('details', null, h('summary', null, 'Cumplidas recientemente (' + done.length + ')'),
     h('div', { class: 'list' }, done.map(m => {
       const a = areaById(m.area_id);
@@ -1784,7 +1801,7 @@ function viewAmbitos() {
   const today = dk();
   for (const a of S.areas) {
     const x = axp(a.id), li = levelInfo(x.xp, 25);
-    const activeCount = S.missions.filter(m => m.status === 'activa' && (!m.pledge || m.expires_on >= today) && m.area_id === a.id).length;
+    const activeCount = S.missions.filter(m => m.status === 'activa' && m.area_id === a.id).length;
     const cardEl = h('section', {
       class: 'card area-card',
       tabindex: 0,
@@ -2941,7 +2958,7 @@ function sheetMission(sh) {
   const pledgeToggle = h('button', { type: 'button', class: 'pledge-toggle' + (st.pledge ? ' on' : ''), 'aria-pressed': st.pledge ? 'true' : 'false', onclick: () => { st.pledge = !st.pledge; renderSheet(); } },
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { style: 'font-weight:700;font-size:14px' }, 'Compromiso (innegociable)'),
-      h('div', { class: 'small faint', style: 'margin-top:2px' }, st.pledge ? 'No se puede descartar. Si caduca sin cumplirse, te baja el progreso −1%.' : 'Opcional: si lo activas y no lo cumples a tiempo, tu progreso baja −1%.')),
+      h('div', { class: 'small faint', style: 'margin-top:2px' }, st.pledge ? 'No se puede descartar. Si pasa un periodo sin cumplirlo, te baja −1% y vuelve al siguiente.' : 'Opcional: si lo activas y fallas un periodo, tu progreso baja −1%.')),
     h('span', { class: 'pledge-switch', 'aria-hidden': 'true' }));
   const submitMission = () => {
     const clean = st.title.trim();
