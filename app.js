@@ -145,7 +145,6 @@ const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const onDay = (mask, k) => ((mask == null ? 127 : mask) & (1 << (isoDow(k) - 1))) !== 0;
 const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
-const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
 const monthStart = (k = dk()) => k.slice(0, 8) + '01';
 const daysInMonth = (k = dk()) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
 const missionPeriodStart = (kind, t = dk()) => kind === 'diaria' ? t : kind === 'semanal' ? weekStart(t) : monthStart(t);
