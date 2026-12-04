@@ -566,6 +566,27 @@ button.board{transition:transform .18s var(--ease),border-color .2s}
   .perfil-settings-btn,.perfil-settings-btn:hover,.perfil-settings-btn:active,.perfil-settings-btn:hover .area-arr{transform:none!important;transition:none!important}
 }
 
+/* ─── v32: 3678% Pro (escaparate) y legal ─── */
+.pro-card{border-color:color-mix(in srgb,var(--accent) 34%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 12%,var(--s1)),var(--s1) 62%)}
+.pro-pct{background:linear-gradient(135deg,var(--accent),#58B8FF);-webkit-background-clip:text;background-clip:text;color:transparent}
+.pro-hero{display:flex;flex-direction:column;gap:6px;padding:16px;border-radius:var(--r);border:1px solid var(--line2);background:radial-gradient(420px 180px at 0 0,var(--accent-soft),transparent 70%),var(--s2)}
+.pro-lead{font:700 19px/1.25 var(--f-display);letter-spacing:-.01em;color:var(--t1)}
+.pro-list{display:flex;flex-direction:column;gap:12px}
+.pro-feat{display:flex;gap:12px;align-items:flex-start}
+.pro-feat>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pro-feat b{font-weight:700;font-size:14.5px}
+.pro-plans{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pro-plan{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px;border-radius:var(--rs);border:1.5px solid var(--line2);background:var(--s1);cursor:pointer;text-align:left;transition:border-color .18s var(--ease),background-color .18s var(--ease),transform .16s var(--ease)}
+.pro-plan b{font:800 22px/1.1 var(--f-display);font-variant-numeric:tabular-nums}
+.pro-plan[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.pro-plan:active{transform:scale(.97)}
+.pro-save{position:absolute;top:10px;right:10px;font:600 10.5px/1 var(--f-mono);font-style:normal;color:var(--up);background:var(--up-soft);padding:4px 7px;border-radius:99px}
+.legal-body{gap:12px}
+.legal-body .fb span{font-size:13.5px}
+.legal-note{line-height:1.6}
+.legal-note .link{font:inherit;color:var(--t2);background:none;padding:0;border-radius:0;text-decoration:underline;text-underline-offset:2px}
+@media (prefers-reduced-motion:reduce){.pro-plan,.pro-plan:active{transition:none;transform:none}}
+
 /* ─── v9: Compromisos (misiones innegociables) ─── */
 .row.pledge{background:color-mix(in srgb,var(--down) 6%,transparent);box-shadow:inset 3px 0 0 var(--down)}
 .pledge-tag{font:600 10px var(--f-mono);letter-spacing:.03em;text-transform:uppercase;padding:3px 7px;border-radius:6px;background:var(--down-soft);border:1px solid color-mix(in srgb,var(--down) 28%,transparent);color:var(--down)}

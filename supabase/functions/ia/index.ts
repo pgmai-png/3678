@@ -103,7 +103,7 @@ function gemini(key: string): Provider {
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 1500, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 700, thinkingConfig: { thinkingBudget: 0 } },
       }),
     }, CALL_TIMEOUT_MS),
     text: (d) => d?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "",
@@ -423,8 +423,8 @@ Deno.serve(async (req) => {
     if ((action === "misiones" || action === "mision" || action === "habitos" || action === "habito") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
     // Comprueba cuota antes sin consumirla; solo se descuenta cuando la acción tiene éxito
-    const { data: usage } = await admin.from("ai_usage").select("calls").eq("user_id", user.id).eq("day", madridToday()).maybeSingle();
-    if ((usage?.calls ?? 0) >= DAILY_AI_CALLS) throw new HttpError(429, "limite_diario_ia");
+    const { data: usage } = await admin.from("ai_usage").select("n").eq("user_id", user.id).eq("day", madridToday()).maybeSingle();
+    if ((usage?.n ?? 0) >= DAILY_AI_CALLS) throw new HttpError(429, "limite_diario_ia");
 
     let resPayload: unknown;
     if (action === "registro") resPayload = await registro(admin, user.id, String(body.text ?? ""), String(body.req_id ?? ""));

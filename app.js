@@ -376,6 +376,8 @@ function remoteApi() {
     pushTest: () => call('/functions/v1/avisos', { method: 'POST', body: { action: 'probar' } }),
     savePush: (endpoint, p256dh, auth) => rpc('save_push', { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth }),
     setReminder: (on, hour) => rpc('set_reminder', { p_on: on, p_hour: hour }),
+    // Telemetría de embudo: silenciosa; si la migración 013 no está o falla la red, no pasa nada
+    track: (name, props = {}) => sess && sess.access_token ? rpc('track_event', { p_name: name, p_props: props }).catch(() => {}) : Promise.resolve(),
     deleteAccount: async () => { await rpc('delete_account'); save(null); }
   };
 }
@@ -748,11 +750,14 @@ function demoApi() {
       D.punishments = ['Invita a la cena', 'Foto de perfil elegida por el ganador una semana', 'Lleva los cafés el lunes', '50 flexiones en directo', 'Ducha fría 3 días'].map(x => ({ id: uid(), league_id: lg.id, text: x, created_at: new Date().toISOString() }));
       save();
     },
+    track: () => Promise.resolve(),
     reset() { store.del(KEYD); D = { profile: null, areas: [], habits: [], missions: [], entries: [], analyses: [], leagues: [], members: [], others: [], punishments: [], spins: [], kudos: [] }; }
   };
 }
 
 const api = DEMO ? demoApi() : remoteApi();
+// Dispara y olvida: nunca bloquea ni muestra errores
+const track = (name, props) => { try { api.track(name, props || {}).catch(() => {}); } catch { /* sin telemetría */ } };
 
 // ─── Cálculos ────────────────────────────────────────────────────────────────
 // Índice compuesto: cada día cumplido ×1,01; cada día fallado ×0,99, salvo que haya comodín.
@@ -912,6 +917,7 @@ async function act(key, fn, { reload = true, league = false, before: given, ok, 
     const lv = levelInfo(totalXp(), 60).level;
     const u = undo ? undo(r) : null;
     let said = true;
+    if (ser.todayMet && !before.met) track('day_met', { streak: ser.streak, day: ser.dayN });
     if (lv > before.level) { haptic('success'); openSheet({ type: 'levelup', level: lv }); }
     else if (ser.todayMet && !before.met) { haptic('success'); toast('Día cumplido: índice ' + pct(ser.idx) + '%', 'good', u); }
     else if (ok) { const msg = typeof ok === 'function' ? ok(r) : ok; if (msg) toast(msg, null, u); else said = false; }
@@ -1553,7 +1559,8 @@ function viewLiga() {
       h('div', { class: 'small faint' }, 'Ganó ' + monthName(pm)),
       h('div', { class: 'card-head' }, avatar(winner.username, winner.color), h('span', { class: 'card-name', style: 'flex:1' }, winner.username), h('span', { class: 'row-xp' }, winner.pxp + ' XP')),
       wheel(pun, spin),
-      spin ? h('div', { class: 'notice info', role: 'status' }, h('b', null, (names[spin.loser] || { username: '—' }).username), ' quedó último. Castigo: ', h('b', null, spin.result))
+      spin ? h('div', { class: 'notice info', role: 'status' }, h('b', null, (names[spin.loser] || { username: '—' }).username), ' quedó último. Castigo: ', h('b', null, spin.result)) : null,
+      spin ? btn('Compartir resultado', () => shareCard('ruleta', { league: lg.name, month: monthName(pm), winner: winner.username, winnerXp: winner.pxp, loser: (names[spin.loser] || { username: '—' }).username, result: spin.result, items: pun.map(p => p.text) }), { cls: 'ghost block', ico: 'compartir' })
         : btn('Girar la ruleta', () => doSpin(), { busy: ui.busy.spin, disabled: !pun.length, ico: 'diana' })));
   } else {
     sec.append(h('p', { class: 'small muted', style: 'padding:0 2px' }, 'El día 1 de cada mes se cierra la clasificación y quien quedó último gira esta ruleta. Hace falta que la liga haya jugado el mes entero con al menos 2 personas.'));
@@ -1868,6 +1875,7 @@ function viewPerfil() {
     h('div', { class: 'stat' }, statNum(ser.streak, ser.streak === 1 ? 'día' : 'días'), h('span', { class: 'mono-label' }, 'Racha actual')),
     h('div', { class: 'stat' }, statNum(ser.best, ser.best === 1 ? 'día' : 'días'), h('span', { class: 'mono-label' }, 'Mejor racha')),
     h('div', { class: 'stat' }, h('b', null, ser.met), h('span', { class: 'mono-label' }, 'Días cumplidos'))));
+  out.push(btn('Compartir mi progreso', () => shareCard('progreso'), { cls: 'ghost block', ico: 'compartir' }));
 
   // Logros en Perfil
   out.push(h('section', { class: 'sec' }, secHead('Logros', h('span', { class: 'mono-label' }, ACHS.filter(a => a[4](d)).length + ' / ' + ACHS.length)),
@@ -1879,6 +1887,7 @@ function viewPerfil() {
         h('b', null, name), h('span', null, desc), left ? h('em', { class: 'ach-prog num' }, left) : null);
     }))));
 
+  out.push(proCard('perfil'));
   out.push(h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => goTab('ajustes') },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('ajustes')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
@@ -1908,6 +1917,7 @@ function viewAjustes() {
     btn('Guardar', null, { type: 'submit', busy: ui.busy.set })));
 
   out.push(reminderCard());
+  out.push(proCard('ajustes'));
 
   // Instalar
   const ios = isIOS() && !isStandalone();
@@ -1938,7 +1948,8 @@ function viewAjustes() {
       DEMO ? null : btn('Borrar cuenta', () => openSheet({ type: 'confirm', title: 'Borrar tu cuenta', text: 'Se borran para siempre tu perfil, tus habilidades, tu historial y tu participación en las ligas. No se puede deshacer. Escribe BORRAR para confirmar.', ok: 'Borrar para siempre', danger: true, require: 'BORRAR', run: async () => { await api.deleteAccount(); dropCache(); location.replace(location.pathname); } }), { cls: 'danger' })),
     h('p', { class: 'small faint', style: 'padding:0 2px' }, DEMO
       ? 'Modo demo: todo se guarda solo en este navegador y la IA está simulada.'
-      : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y la habilidad de tus registros.')));
+      : 'Privacidad: el texto de tus registros se envía a un proveedor de IA gratuito (Groq, Google Gemini u OpenRouter) para puntuarlo, y en los planes gratuitos pueden usarlo para mejorar sus modelos. No escribas datos sensibles de salud ni de terceros. Tus amigos solo ven tu XP, tus hábitos y misiones cumplidos, y la habilidad de tus registros.'),
+    h('button', { type: 'button', class: 'link', style: 'align-self:flex-start', onclick: () => openSheet({ type: 'legal', tab: 'privacidad' }) }, 'Privacidad, términos y RGPD')));
   return out;
 }
 
@@ -2078,6 +2089,293 @@ function yearCurves() {
     h('div', { class: 'chart-legend' }, h('span', null, 'Hoy'), h('span', null, 'Arrastra para ver cada día'), h('span', null, '1 año')));
 }
 
+// ─── Tarjetas para compartir (PNG 1080×1350 con Canvas) ──────────────────────
+// Siempre en la estética oscura de la app, sea cual sea el tema: es la «marca» que circula fuera.
+const CARD = { w: 1080, h: 1350, bg: '#070A15', s2: '#17203F', t1: '#F0F4FF', t2: '#9AA8CC', t3: '#6C7AA3', accent: '#5E7BFF', sky: '#58B8FF', up: '#3CE89A', down: '#FF6B70', line: 'rgba(138,168,255,.16)' };
+const F_DISP = "'Archivo','Arial Narrow',system-ui,sans-serif";
+const F_MONO = "'Martian Mono',ui-monospace,Consolas,monospace";
+const appUrl = () => location.origin + location.pathname;
+let cardBusy = false;
+
+async function cardFonts() {
+  if (!document.fonts || !document.fonts.load) return;
+  const want = Promise.all([document.fonts.load('800 80px Archivo'), document.fonts.load('500 24px "Martian Mono"')]).catch(() => {});
+  await Promise.race([want, new Promise(r => setTimeout(r, 1500))]);
+}
+function rrect(ctx, x, y, w, hgt, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hgt, r); ctx.arcTo(x + w, y + hgt, x, y + hgt, r);
+  ctx.arcTo(x, y + hgt, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function setFont(ctx, f, spacing = 0) { ctx.font = f; if ('letterSpacing' in ctx) ctx.letterSpacing = spacing + 'px'; }
+// Encoge la fuente hasta que el texto cabe en maxW
+function fitFont(ctx, text, weight, size, family, maxW, min = 28) {
+  let s = size;
+  do { setFont(ctx, `${weight} ${s}px ${family}`); s -= 4; } while (ctx.measureText(text).width > maxW && s >= min);
+}
+function wrapLines(ctx, text, maxW, maxLines) {
+  const words = String(text).split(/\s+/), lines = [];
+  let cur = '';
+  for (const w of words) {
+    const t = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+  return lines;
+}
+function cardBase(ctx, label) {
+  const { w, h: H } = CARD;
+  ctx.fillStyle = CARD.bg; ctx.fillRect(0, 0, w, H);
+  let g = ctx.createRadialGradient(540, -160, 0, 540, -160, 980);
+  g.addColorStop(0, 'rgba(67,97,255,.34)'); g.addColorStop(1, 'rgba(67,97,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, H);
+  g = ctx.createRadialGradient(1000, 1380, 0, 1000, 1380, 760);
+  g.addColorStop(0, 'rgba(56,232,255,.12)'); g.addColorStop(1, 'rgba(56,232,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, H);
+  // Retícula de telemetría
+  ctx.strokeStyle = 'rgba(138,168,255,.05)'; ctx.lineWidth = 1;
+  for (let y = 90; y < H; y += 90) { ctx.beginPath(); ctx.moveTo(0, y + .5); ctx.lineTo(w, y + .5); ctx.stroke(); }
+  rrect(ctx, 36, 36, w - 72, H - 72, 44); ctx.strokeStyle = CARD.line; ctx.lineWidth = 2; ctx.stroke();
+  // Marca: icono + «3678%»
+  rrect(ctx, 84, 92, 76, 76, 20);
+  const bg = ctx.createLinearGradient(84, 92, 160, 168); bg.addColorStop(0, '#141C42'); bg.addColorStop(1, '#070A19');
+  ctx.fillStyle = bg; ctx.fill(); ctx.strokeStyle = 'rgba(111,143,255,.45)'; ctx.lineWidth = 2; ctx.stroke();
+  const cv = ctx.createLinearGradient(96, 156, 150, 104); cv.addColorStop(0, '#4A6BFF'); cv.addColorStop(.6, CARD.sky); cv.addColorStop(1, '#fff');
+  ctx.beginPath(); ctx.moveTo(96, 152); ctx.bezierCurveTo(122, 150, 138, 140, 146, 106);
+  ctx.strokeStyle = cv; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(146, 106, 5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+  setFont(ctx, `800 56px ${F_DISP}`, -2);
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.fillStyle = CARD.t1;
+  ctx.fillText('3678', 184, 150);
+  const wd = ctx.measureText('3678').width;
+  setFont(ctx, `800 46px ${F_DISP}`, -1);
+  const pg = ctx.createLinearGradient(184 + wd, 110, 184 + wd + 40, 150); pg.addColorStop(0, CARD.accent); pg.addColorStop(1, CARD.sky);
+  ctx.fillStyle = pg; ctx.fillText('%', 186 + wd, 150);
+  setFont(ctx, `500 22px ${F_MONO}`, 3);
+  ctx.textAlign = 'right'; ctx.fillStyle = CARD.t3; ctx.fillText('1% CADA DÍA', 996, 142);
+  // Etiqueta de la tarjeta
+  ctx.textAlign = 'left'; ctx.fillStyle = CARD.t2;
+  setFont(ctx, `500 24px ${F_MONO}`, 3);
+  ctx.fillText(label.toUpperCase(), 84, 262);
+}
+function cardFooter(ctx, left) {
+  ctx.strokeStyle = CARD.line; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(84, 1214); ctx.lineTo(996, 1214); ctx.stroke();
+  setFont(ctx, `500 22px ${F_MONO}`, 1);
+  ctx.textAlign = 'left'; ctx.fillStyle = CARD.t2; ctx.fillText(left, 84, 1264);
+  ctx.textAlign = 'right'; ctx.fillStyle = CARD.accent;
+  ctx.fillText(appUrl().replace(/^https?:\/\//, '').replace(/\/$/, ''), 996, 1264);
+}
+function drawProgressCard(ctx) {
+  const ser = mySeries(), gi = levelInfo(totalXp(), 60);
+  cardBase(ctx, 'Mi progreso · día ' + ser.dayN + (ser.dayN <= 365 ? ' de 365' : ''));
+  // Cifra grande
+  const num = pct(ser.idx);
+  fitFont(ctx, num, 800, 220, F_DISP, 780, 90);
+  ctx.textAlign = 'left'; ctx.fillStyle = CARD.t1; if ('letterSpacing' in ctx) ctx.letterSpacing = '-8px';
+  ctx.fillText(num, 76, 480);
+  const nw = ctx.measureText(num).width;
+  setFont(ctx, `800 110px ${F_DISP}`, -2);
+  const pg = ctx.createLinearGradient(0, 380, 0, 480); pg.addColorStop(0, CARD.sky); pg.addColorStop(1, CARD.accent);
+  ctx.fillStyle = pg; ctx.fillText('%', 76 + nw + 14, 480);
+  // Chip de estado
+  const chip = ser.todayMet ? ['▲ +1% HOY', CARD.up, 'rgba(60,232,154,.14)'] : ser.streak ? ['RACHA DE ' + ser.streak + (ser.streak === 1 ? ' DÍA' : ' DÍAS'), CARD.sky, 'rgba(88,184,255,.14)'] : ['DÍA ' + ser.dayN, CARD.t2, 'rgba(138,168,255,.12)'];
+  setFont(ctx, `600 24px ${F_MONO}`, 2);
+  const cw = ctx.measureText(chip[0]).width + 44;
+  rrect(ctx, 84, 520, cw, 52, 26); ctx.fillStyle = chip[2]; ctx.fill();
+  ctx.fillStyle = chip[1]; ctx.fillText(chip[0], 106, 555);
+  // Curva: tú frente al 1% diario
+  const x0 = 84, x1 = 996, y0 = 640, y1 = 950;
+  const pts = ser.list.map(p => p.idx);
+  if (!pts.length) pts.push(1);
+  const n = Math.max(pts.length, 2);
+  const ideal = Array.from({ length: n }, (_, i) => Math.pow(1.01, i + 1));
+  const all = pts.concat(ideal);
+  const lo = Math.min(1, ...all), hi = Math.max(...all) * 1.04;
+  const X = i => x0 + (x1 - x0) * (n === 1 ? 0 : i / (n - 1)), Y = v => y1 - (y1 - y0) * ((v - lo) / ((hi - lo) || 1));
+  ctx.strokeStyle = 'rgba(138,168,255,.10)'; ctx.lineWidth = 1;
+  for (let k = 0; k <= 3; k++) { const y = y0 + (y1 - y0) * k / 3; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); }
+  ctx.setLineDash([10, 12]); ctx.strokeStyle = 'rgba(154,168,204,.55)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ideal.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)))); ctx.stroke();
+  ctx.setLineDash([]);
+  const line = () => { ctx.beginPath(); pts.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)))); if (pts.length === 1) ctx.lineTo(X(1), Y(pts[0])); };
+  line(); ctx.lineTo(X(Math.max(pts.length - 1, 1)), y1); ctx.lineTo(x0, y1); ctx.closePath();
+  const fill = ctx.createLinearGradient(0, y0, 0, y1); fill.addColorStop(0, 'rgba(94,123,255,.38)'); fill.addColorStop(1, 'rgba(94,123,255,0)');
+  ctx.fillStyle = fill; ctx.fill();
+  line(); const st = ctx.createLinearGradient(x0, 0, x1, 0); st.addColorStop(0, '#4A6BFF'); st.addColorStop(1, CARD.sky);
+  ctx.strokeStyle = st; ctx.lineWidth = 7; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+  const lx = X(Math.max(pts.length - 1, pts.length === 1 ? 1 : 0)), ly = Y(pts[pts.length - 1]);
+  ctx.beginPath(); ctx.arc(lx, ly, 13, 0, Math.PI * 2); ctx.fillStyle = 'rgba(88,184,255,.25)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(lx, ly, 7, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+  setFont(ctx, `500 20px ${F_MONO}`, 1); ctx.textAlign = 'left';
+  ctx.fillStyle = CARD.sky; ctx.fillText('— YO', x0, 992);
+  ctx.fillStyle = CARD.t3; ctx.fillText('- - 1% CADA DÍA', x0 + 110, 992);
+  // Cifras
+  const stats = [[ser.streak, 'RACHA'], [ser.best, 'MEJOR RACHA'], [ser.met, 'DÍAS CUMPLIDOS'], [gi.level, 'NIVEL']];
+  const bw = (x1 - x0 - 3 * 16) / 4;
+  stats.forEach(([v, l], i) => {
+    const bx = x0 + i * (bw + 16);
+    rrect(ctx, bx, 1030, bw, 140, 22); ctx.fillStyle = 'rgba(23,32,63,.72)'; ctx.fill(); ctx.strokeStyle = CARD.line; ctx.lineWidth = 2; ctx.stroke();
+    fitFont(ctx, String(v), 800, 64, F_DISP, bw - 40, 30); ctx.fillStyle = CARD.t1; ctx.fillText(String(v), bx + 22, 1110);
+    setFont(ctx, `500 17px ${F_MONO}`, 1.5); ctx.fillStyle = CARD.t3; ctx.fillText(l, bx + 22, 1146);
+  });
+  cardFooter(ctx, 'Un 1% al día = +3678% en un año');
+}
+function drawRouletteCard(ctx, d) {
+  cardBase(ctx, 'Ruleta de ' + d.month + ' · ' + d.league);
+  // Rueda girada para que el castigo quede bajo la aguja
+  const cx = 540, cy = 540, R = 230, items = d.items.length ? d.items : [d.result];
+  const n = items.length, hit = Math.max(0, items.indexOf(d.result));
+  const rot = -Math.PI / 2 - ((hit + 0.5) / n) * Math.PI * 2;
+  ctx.save(); ctx.translate(cx, cy);
+  ctx.beginPath(); ctx.arc(0, 0, R + 16, 0, Math.PI * 2); ctx.fillStyle = 'rgba(23,32,63,.8)'; ctx.fill();
+  ctx.strokeStyle = CARD.line; ctx.lineWidth = 2; ctx.stroke();
+  items.forEach((t, i) => {
+    const a0 = rot + (i / n) * Math.PI * 2, a1 = rot + ((i + 1) / n) * Math.PI * 2;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a1); ctx.closePath();
+    ctx.fillStyle = color(i); ctx.globalAlpha = i === hit ? 1 : 0.42; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = CARD.bg; ctx.lineWidth = 4; ctx.stroke();
+    if (n > 1) {
+      const am = (a0 + a1) / 2;
+      ctx.save(); ctx.rotate(am); ctx.translate(R * 0.6, 0);
+      if (Math.cos(am) < 0) ctx.rotate(Math.PI);
+      setFont(ctx, `600 ${n > 8 ? 17 : 20}px ${F_DISP}`); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff'; ctx.fillText(t.length > 16 ? t.slice(0, 15) + '…' : t, 0, 0);
+      ctx.restore();
+    }
+  });
+  ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fillStyle = CARD.t1; ctx.fill();
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic';
+  // Aguja
+  ctx.beginPath(); ctx.moveTo(cx - 22, cy - R - 34); ctx.lineTo(cx + 22, cy - R - 34); ctx.lineTo(cx, cy - R + 10); ctx.closePath();
+  ctx.fillStyle = '#fff'; ctx.fill();
+  // Resultado
+  ctx.textAlign = 'center';
+  setFont(ctx, `500 22px ${F_MONO}`, 3); ctx.fillStyle = CARD.t3; ctx.fillText('LE TOCA A', cx, 846);
+  fitFont(ctx, d.loser, 800, 78, F_DISP, 900, 40); ctx.fillStyle = CARD.t1; ctx.fillText(d.loser, cx, 924);
+  setFont(ctx, `500 22px ${F_MONO}`, 3); ctx.fillStyle = CARD.t3; ctx.fillText('CASTIGO', cx, 986);
+  setFont(ctx, `800 52px ${F_DISP}`, -1); ctx.fillStyle = CARD.down;
+  wrapLines(ctx, d.result, 880, 2).forEach((l, i) => ctx.fillText(l, cx, 1050 + i * 60));
+  setFont(ctx, `500 22px ${F_MONO}`, 1); ctx.fillStyle = CARD.up;
+  ctx.fillText('▲ GANÓ ' + d.winner.toUpperCase() + ' · ' + d.winnerXp + ' XP', cx, 1174);
+  cardFooter(ctx, 'Liga mensual entre amigos');
+}
+async function shareCard(kind, data) {
+  if (cardBusy) return;
+  cardBusy = true;
+  try {
+    await cardFonts();
+    const cv = document.createElement('canvas');
+    cv.width = CARD.w; cv.height = CARD.h;
+    const ctx = cv.getContext('2d');
+    if (!ctx) throw new Error('canvas');
+    if (kind === 'ruleta') drawRouletteCard(ctx, data); else drawProgressCard(ctx);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('png');
+    const name = `3678-${kind}-${dk()}.png`;
+    const text = kind === 'ruleta'
+      ? `Ruleta de ${data.month} en «${data.league}»: le toca a ${data.loser} → ${data.result}. ${appUrl()}`
+      : `Mi progreso en 3678%: ${pct(mySeries().idx)}% · 1% cada día. ${appUrl()}`;
+    track('share_card', { kind });
+    let file = null;
+    try { file = new File([blob], name, { type: 'image/png' }); } catch { /* WebView antigua: se descarga */ }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: '3678%', text }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; /* si falla, se descarga */ }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Tarjeta descargada', 'good');
+  } catch (e) {
+    console.error(e);
+    toast('No se ha podido crear la tarjeta.');
+  } finally { cardBusy = false; }
+}
+
+// ─── 3678% Pro (escaparate: aún no bloquea nada ni cobra) ────────────────────
+const PRO = { month: 4.99, year: 29.99, trial: 7 };
+const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+function openPro(from) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year' }); }
+function proCard(from) {
+  return h('button', { type: 'button', class: 'card perfil-settings-btn pro-card', onclick: () => openPro(from) },
+    h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
+    h('div', { style: 'flex:1;min-width:0;text-align:left' },
+      h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro'),
+      h('div', { class: 'small faint' }, PRO.trial + ' días gratis · desde ' + eur(PRO.year / 12) + '/mes')),
+    h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
+}
+function sheetPro(sh) {
+  const plan = sh.plan || 'year';
+  const save = Math.round((1 - PRO.year / (PRO.month * 12)) * 100);
+  const opt = (k, title, price, per, note) => h('button', { type: 'button', class: 'pro-plan', 'aria-pressed': plan === k ? 'true' : 'false', onclick: () => { sh.plan = k; renderSheet(); } },
+    h('span', { class: 'mono-label' }, title), h('b', { class: 'num' }, price), h('span', { class: 'small faint' }, per), note ? h('em', { class: 'pro-save' }, note) : null);
+  const feat = (ic, t, d) => h('div', { class: 'pro-feat' }, h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(ic)), h('div', null, h('b', null, t), h('span', { class: 'small muted' }, d)));
+  return [head('3678% Pro'),
+    h('div', { class: 'pro-hero' },
+      h('span', { class: 'mono-label' }, 'Para quien va en serio con su 1%'),
+      h('p', { class: 'pro-lead' }, 'Más IA, más liga y más datos. Lo que ya usas sigue siendo gratis.')),
+    h('div', { class: 'pro-list' },
+      feat('chispa', 'IA sin tope diario', 'Más registros y análisis con IA cada día.'),
+      feat('gente', 'Ligas más grandes', 'Compite con más amigos en la misma liga.'),
+      feat('sube', 'Estadísticas avanzadas', 'Tendencias por habilidad e informe mensual.'),
+      feat('compartir', 'Tarjetas exclusivas', 'Diseños extra para compartir tu progreso.')),
+    h('div', { class: 'pro-plans', role: 'group', 'aria-label': 'Plan' },
+      opt('month', 'Mensual', eur(PRO.month), 'al mes'),
+      opt('year', 'Anual', eur(PRO.year), 'al año · ' + eur(PRO.year / 12) + '/mes', '−' + save + '%')),
+    btn('Probar ' + PRO.trial + ' días gratis', () => { track('pro_cta', { plan }); toast('Pro llega muy pronto. Te avisaremos: de momento todo sigue gratis.'); }, { cls: 'block', ico: 'chispa' }),
+    h('p', { class: 'small faint', style: 'text-align:center' }, 'Precios con IVA incluido. Cancela cuando quieras desde Ajustes. Todavía no se cobra nada.')];
+}
+
+// ─── Legal: privacidad, términos y RGPD ──────────────────────────────────────
+// Texto base: revisar con asesoría legal antes de cobrar (Pro). El email de contacto sale de config.js.
+function sheetLegal(sh) {
+  const tab = sh.tab || 'privacidad';
+  const contact = CFG.contactEmail || 'el email de contacto indicado en la ficha de la app';
+  const p = (...c) => h('p', { class: 'small muted' }, ...c);
+  const item = (t, ...d) => h('div', { class: 'fb' }, h('b', null, t), h('span', { class: 'muted' }, ...d));
+  const tabs = [['privacidad', 'Privacidad'], ['terminos', 'Términos'], ['rgpd', 'RGPD'], ['ia', 'IA']];
+  const body = {
+    privacidad: [
+      item('Responsable', 'El titular de 3678%. Contacto para cualquier tema de privacidad: ', contact, '.'),
+      item('Qué datos tratamos', 'Email y contraseña (cifrada), tu nombre en la liga y color, habilidades, hábitos, misiones, registros y su XP, ligas y castigos, la suscripción a avisos del dispositivo y eventos de uso básicos (p. ej. «abrió la app», «cumplió el día») sin cookies de terceros ni publicidad.'),
+      item('Para qué', 'Darte el servicio (calcular tu progreso, la liga y los avisos), puntuar con IA lo que registras y medir de forma agregada qué partes de la app funcionan.'),
+      item('Base legal', 'Ejecución del contrato al usar la app (art. 6.1.b RGPD); interés legítimo para la medición de uso propia (art. 6.1.f); tu consentimiento para las notificaciones, que puedes retirar cuando quieras.'),
+      item('Quién lo ve', 'Tus amigos de liga ven tu nombre, XP, índice, racha, hábitos y misiones cumplidos y la habilidad (no el texto) de tus registros. Nadie más, salvo los proveedores que lo alojan o procesan.'),
+      item('Dónde se guarda', 'En Supabase, en la Unión Europea (Irlanda).'),
+      item('Cuánto tiempo', 'Mientras tengas cuenta. Al borrarla se eliminan tu perfil, historial, participación en ligas y eventos de uso.'),
+      item('Edad mínima', '14 años (art. 7 LOPDGDD).')],
+    terminos: [
+      item('El servicio', '3678% es una app gratuita para seguir hábitos y competir con amigos. Se ofrece «tal cual», sin garantía de disponibilidad continua.'),
+      item('Tu cuenta', 'Eres responsable de lo que registras. No subas datos de terceros ni contenido ilegal u ofensivo. Podemos suspender cuentas que abusen del servicio o de otros usuarios.'),
+      item('La liga y la ruleta', 'Los castigos son un juego entre amigos y totalmente voluntarios. No propongas nada peligroso, ilegal, humillante ni que suponga un gasto que alguien no quiera asumir.'),
+      item('La IA', 'Las puntuaciones de la IA son orientativas y pueden equivocarse. No son consejo médico, psicológico ni profesional.'),
+      item('3678% Pro', `Cuando esté disponible: ${eur(PRO.month)}/mes o ${eur(PRO.year)}/año, IVA incluido, con ${PRO.trial} días de prueba gratis. Se renueva hasta que canceles. Como consumidor en la UE tienes 14 días de desistimiento desde la contratación.`),
+      item('Cambios', 'Si cambian estos términos de forma relevante te avisaremos en la app.')],
+    rgpd: [
+      p('Puedes ejercer en cualquier momento tus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad.'),
+      item('Desde la app, al momento', 'Exportar datos (Ajustes → Cuenta) te da una copia en JSON (portabilidad). Borrar cuenta elimina tus datos para siempre (supresión). El nombre y el color se cambian en Ajustes (rectificación).'),
+      item('Por email', 'Para el resto de derechos escribe a ', contact, '. Respondemos en el plazo legal de un mes.'),
+      item('Reclamar', 'Si crees que no hemos tratado bien tus datos, puedes reclamar ante la Agencia Española de Protección de Datos (aepd.es).')],
+    ia: [
+      p('Para puntuar tus registros y misiones y sugerirte hábitos, el texto que escribes se envía a un proveedor de IA. Se usa el primero que responda de esta cadena:'),
+      item('Proveedores', 'Groq, Google (Gemini) y OpenRouter. Pueden procesar los datos fuera de la UE, sobre todo en EE. UU.'),
+      item('Transferencia internacional', 'Se ampara en las garantías que ofrece cada proveedor (Marco de Privacidad de Datos UE-EE. UU. o cláusulas contractuales tipo de la Comisión Europea).'),
+      item('Planes gratuitos', 'En sus niveles gratuitos, algunos proveedores pueden usar lo que envías para mejorar sus modelos. Por eso: no escribas datos de salud, datos sensibles ni datos de otras personas.'),
+      item('Qué se envía', 'El texto del registro o la misión y el contexto de tus habilidades (nombre, objetivo, notas y actividad reciente). Nunca tu email, tu nombre de usuario ni tu contraseña.')]
+  };
+  return [head('Privacidad y términos'),
+    h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Sección legal' }, tabs.map(([k, l]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false', 'aria-pressed': tab === k ? 'true' : 'false', onclick: () => { sh.tab = k; renderSheet(); } }, l))),
+    h('div', { class: 'fields legal-body', role: 'tabpanel' }, body[tab]),
+    h('p', { class: 'small faint' }, 'Última actualización: diciembre de 2026.'),
+    btn('Entendido', closeSheet, { cls: 'block ghost' })];
+}
+
 // ─── Acceso y bienvenida ─────────────────────────────────────────────────────
 function viewAuth() {
   const mode = ui.authMode;
@@ -2117,7 +2415,10 @@ function viewAuth() {
       ui.authMsg ? h('div', { class: 'notice good', role: 'status' }, ui.authMsg) : null,
       btn(mode === 'in' ? 'Entrar' : mode === 'up' ? 'Crear cuenta' : 'Enviar enlace', null, { type: 'submit', cls: 'block', busy: ui.busy.auth }),
       h('button', { type: 'button', class: 'link', onclick: () => { ui.authMode = mode === 'reset' ? 'in' : 'reset'; ui.authErr = ''; ui.authMsg = ''; render(); } }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')),
-    h('p', { class: 'trust' }, 'Gratis · sin anuncios · tus datos en la UE (Irlanda)')))];
+    h('p', { class: 'trust' }, 'Gratis · sin anuncios · tus datos en la UE (Irlanda)'),
+    h('p', { class: 'trust legal-note' }, mode === 'up' ? 'Al crear la cuenta aceptas los ' : 'Consulta los ',
+      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'terminos' }) }, 'Términos'), ' y la ',
+      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'privacidad' }) }, 'Privacidad'), '.')))];
 }
 
 function viewOnboarding() {
@@ -2142,7 +2443,7 @@ function viewOnboarding() {
         const t = TEMPLATES[i];
         await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
       }
-    }).catch(() => {}), { cls: 'block', busy: ui.busy.ob2, disabled: !ui.obPick.length }))];
+    }).then(() => { track('onboarding_done', { areas: ui.obPick.length }); openPendingJoin(); }).catch(() => {}), { cls: 'block', busy: ui.busy.ob2, disabled: !ui.obPick.length }))];
 }
 
 // ─── Hojas ───────────────────────────────────────────────────────────────────
@@ -2204,7 +2505,7 @@ function renderSheet() {
   document.body.classList.toggle('sheet-open', !!sh);
   clearTimeout(closeT);
   if (!sh) { root.replaceChildren(); return; }
-  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress, notif: sheetNotif };
+  const builders = { area: sheetArea, habit: sheetHabit, manual: sheetManual, mission: sheetMission, confirm: sheetConfirm, levelup: sheetLevel, 'league-add': sheetLeagueAdd, join: sheetJoin, password: sheetPassword, rival: sheetRival, how: sheetHow, suggest: sheetSuggest, year: sheetYear, progress: sheetProgress, notif: sheetNotif, legal: sheetLegal, pro: sheetPro };
   const content = builders[sh.type](sh);
   const handle = h('div', { class: 'handle', 'aria-hidden': 'true' });
   const panel = h('div', { class: 'panel' + (sh.type === 'levelup' ? ' celebrate' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' }, handle, content);
@@ -2458,7 +2759,9 @@ function sheetProgress() {
       stat('Esta semana', gWeek),
       stat('Este mes', gMonth),
       stat('Este año', gYear)),
-    btn('Cerrar', closeSheet, { cls: 'block ghost' })];
+    h('div', { class: 'actions' },
+      btn('Cerrar', closeSheet, { cls: 'ghost' }),
+      btn('Compartir', () => shareCard('progreso'), { ico: 'compartir' }))];
 }
 
 // Mapa del año: empieza el día que te creaste la cuenta y cubre los 365 días hacia delante
@@ -2939,9 +3242,20 @@ async function boot() {
   render();
   hideSplash();
   syncPushSub();
-  const pending = sessionStorage.getItem('p3678_join');
-  if (pending && S.me && S.areas.length) { sessionStorage.removeItem('p3678_join'); openSheet({ type: 'join', code: pending }); }
-  else maybeAskNotif();
+  if (!opened) { opened = true; track('app_open', { standalone: isStandalone(), apk: !!nativeApp(), cached: !!cached }); }
+  if (!openPendingJoin()) maybeAskNotif();
+}
+let opened = false;
+// Invitación de liga guardada (sobrevive a la confirmación por email: el enlace del correo pierde ?liga=)
+const JOIN_TTL = 7 * 864e5;
+function openPendingJoin() {
+  const p = store.get('p3678_join', null);
+  if (!p) return false;
+  if (typeof p !== 'object' || !p.code || Date.now() - (p.at || 0) > JOIN_TTL) { store.del('p3678_join'); return false; }
+  if (!S.me || !S.areas.length || ui.sheet) return false;
+  store.del('p3678_join');
+  openSheet({ type: 'join', code: p.code });
+  return true;
 }
 
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
@@ -2983,7 +3297,7 @@ if (document.visibilityState === 'visible') startTimers();
 
 // Invitación por enlace (?liga=CODIGO) y vuelta desde el email (#access_token=…)
 const params = new URLSearchParams(location.search);
-if (params.get('liga')) { sessionStorage.setItem('p3678_join', params.get('liga').toUpperCase().slice(0, 8)); history.replaceState(null, '', location.pathname + (DEMO && params.has('demo') ? '?demo' : '')); }
+if (params.get('liga')) { store.set('p3678_join', { code: params.get('liga').toUpperCase().slice(0, 8), at: Date.now() }); history.replaceState(null, '', location.pathname + (DEMO && params.has('demo') ? '?demo' : '')); }
 if (!DEMO && location.hash.includes('access_token')) {
   const type = api.adoptRecovery(location.hash);
   history.replaceState(null, '', location.pathname);
