@@ -434,7 +434,7 @@ Deno.serve(async (req) => {
     else if (action === "habito") resPayload = await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? ""));
     else resPayload = await informe(admin, user.id);
 
-    await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS }).catch(() => {});
+    try { await admin.rpc("ai_take", { p_uid: user.id, p_max: DAILY_AI_CALLS }); } catch { /* no bloquea la respuesta */ }
     return json(resPayload);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);
