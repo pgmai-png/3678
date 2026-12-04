@@ -55,14 +55,14 @@ const P = {
 const KIND = { registro: 'Registro', habito: 'Reto', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', mensual: 'Mensual', reto: 'Reto' };
 const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
 const TEMPLATES = [
-  { name: 'Estudios', icon: 'libro', color: 0, habits: [['Estudiar 1 hora', 20]], kw: ['estudi', 'clase', 'examen', 'apuntes', 'mates', 'temario', 'curso', 'ejercicios', 'repas'] },
-  { name: 'Cuerpo', icon: 'pesa', color: 1, habits: [['Entrenar o caminar 30 min', 20]], kw: ['gym', 'gimnasio', 'corr', 'entren', 'pesas', 'andar', 'camin', 'yoga', 'km', 'flexiones', 'nad', 'bici', 'pádel', 'padel', 'fútbol'] },
-  { name: 'Dinero', icon: 'moneda', color: 3, habits: [['Apuntar los gastos del día', 5]], kw: ['ahorr', 'gasto', 'invert', 'dinero', 'presupuesto', '€', 'euro', 'factura', 'bolsa'] },
-  { name: 'Trabajo', icon: 'maletin', color: 6, habits: [['Bloque de trabajo profundo', 25]], kw: ['trabaj', 'cliente', 'reunión', 'reunion', 'tarea', 'email', 'oficina', 'informe'] },
-  { name: 'Mente', icon: 'bombilla', color: 4, habits: [['Meditar 10 minutos', 10]], kw: ['medit', 'respir', 'diario', 'terapia', 'dorm', 'descans', 'leí', 'leer', 'libro', 'lectura'] },
-  { name: 'Relaciones', icon: 'gente', color: 5, habits: [['Hablar con alguien importante', 10]], kw: ['amig', 'familia', 'madre', 'padre', 'abuel', 'pareja', 'llam', 'qued', 'cena', 'herman'] },
-  { name: 'Proyecto propio', icon: 'codigo', color: 2, habits: [['Avanzar en el proyecto', 20]], kw: ['program', 'código', 'codigo', 'app', 'web', 'proyecto', 'negocio', 'agencia', 'diseñ', 'cliente'] },
-  { name: 'Creatividad', icon: 'pluma', color: 7, habits: [['Crear algo 20 minutos', 15]], kw: ['escrib', 'dibuj', 'músic', 'music', 'guitarra', 'piano', 'foto', 'vídeo', 'video', 'pint'] }
+  { name: 'Estudios', icon: 'libro', color: 0, habits: [['Estudiar 1 hora', 20], ['Repasar 15 min con tarjetas', 10], ['Simulacro o tanda de ejercicios', 25, 'week', 2]], kw: ['estudi', 'clase', 'examen', 'apuntes', 'mates', 'temario', 'curso', 'ejercicios', 'repas'] },
+  { name: 'Cuerpo', icon: 'pesa', color: 1, habits: [['Entrenar o caminar 30 min', 20], ['Dormir 7 horas o más', 10], ['Sesión de fuerza', 25, 'week', 3]], kw: ['gym', 'gimnasio', 'corr', 'entren', 'pesas', 'andar', 'camin', 'yoga', 'km', 'flexiones', 'nad', 'bici', 'pádel', 'padel', 'fútbol'] },
+  { name: 'Dinero', icon: 'moneda', color: 3, habits: [['Apuntar los gastos del día', 5], ['Un día sin compras caprichosas', 10], ['Revisar presupuesto y ahorro', 20, 'week', 1]], kw: ['ahorr', 'gasto', 'invert', 'dinero', 'presupuesto', '€', 'euro', 'factura', 'bolsa'] },
+  { name: 'Trabajo', icon: 'maletin', color: 6, habits: [['Bloque de trabajo profundo', 25], ['Planificar el día en 5 min', 5], ['Bandeja de entrada a cero', 10, 'week', 3]], kw: ['trabaj', 'cliente', 'reunión', 'reunion', 'tarea', 'email', 'oficina', 'informe'] },
+  { name: 'Mente', icon: 'bombilla', color: 4, habits: [['Meditar 10 minutos', 10], ['Leer 20 páginas', 15], ['Escribir 3 líneas de diario', 5]], kw: ['medit', 'respir', 'diario', 'terapia', 'dorm', 'descans', 'leí', 'leer', 'libro', 'lectura'] },
+  { name: 'Relaciones', icon: 'gente', color: 5, habits: [['Hablar con alguien importante', 10], ['Comida o cena sin móvil', 10], ['Quedar con un amigo', 20, 'week', 1]], kw: ['amig', 'familia', 'madre', 'padre', 'abuel', 'pareja', 'llam', 'qued', 'cena', 'herman'] },
+  { name: 'Proyecto propio', icon: 'codigo', color: 2, habits: [['Avanzar en el proyecto', 20], ['Publicar o enseñar un avance', 15, 'week', 2], ['Aprender algo nuevo 20 min', 10]], kw: ['program', 'código', 'codigo', 'app', 'web', 'proyecto', 'negocio', 'agencia', 'diseñ', 'cliente'] },
+  { name: 'Creatividad', icon: 'pluma', color: 7, habits: [['Crear algo 20 minutos', 15], ['Practicar 10 min tu técnica', 10], ['Terminar y compartir una pieza', 25, 'week', 1]], kw: ['escrib', 'dibuj', 'músic', 'music', 'guitarra', 'piano', 'foto', 'vídeo', 'video', 'pint'] }
 ];
 const ERR = {
   tope_diario: 'Has llegado al tope de 250 XP de hoy. Mañana más.',
@@ -2625,6 +2625,7 @@ function viewAuth() {
 // 1) habilidades → 2) retos iniciales sugeridos (para que el día 1 no esté vacío) → 3) proyección + Pro.
 // Nada se guarda hasta el final: en cuanto existe una habilidad, la app sale de la bienvenida.
 const obHabitKey = (i, j) => i + ':' + j;
+const OB_MAX_RETOS = 8; // mismo tope que el servidor (demasiados_habitos)
 function obSteps(n) {
   return h('div', { class: 'ob-steps', 'aria-label': 'Paso ' + n + ' de 3' },
     h('span', { class: 'mono-label' }, 'Paso ' + n + ' de 3'),
@@ -2640,9 +2641,9 @@ function finishOnboarding(withPro) {
       const t = TEMPLATES[i];
       const area = await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
       // Un reto que falle no bloquea la entrada: la habilidad ya existe y se puede añadir después
-      for (const [j, [title, xp]] of t.habits.entries()) {
-        if (!area || !area.id || !ui.obHabits.includes(obHabitKey(i, j))) continue;
-        try { await api.saveHabit({ area_id: area.id, title, xp, days: 127 }); retos++; } catch { /* sigue */ }
+      for (const [j, [title, xp, unit, target]] of t.habits.entries()) {
+        if (!area || !area.id || retos >= OB_MAX_RETOS || !ui.obHabits.includes(obHabitKey(i, j))) continue;
+        try { await api.saveHabit({ area_id: area.id, title, xp, days: 127, freq_unit: unit || null, freq_target: target || null }); retos++; } catch { /* sigue */ }
       }
     }
     return retos;
@@ -2674,33 +2675,37 @@ function viewOnboarding() {
     h('div', { class: 'templates', role: 'group', 'aria-label': 'Habilidades' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
     h('div', { class: 'notice info' }, h('b', null, 'Meta diaria: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Igual para todos: llega a ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) y tu progreso sube +1%.')),
     btn('Siguiente', () => {
-      // Al entrar al paso 2 por primera vez, todos los retos sugeridos vienen marcados
-      if (!ui.obHabitsInit) { ui.obHabitsInit = true; ui.obHabits = TEMPLATES.flatMap((t, i) => t.habits.map((_, j) => obHabitKey(i, j))); }
+      // Al entrar al paso 2 por primera vez, viene marcado el reto principal de cada habilidad
+      if (!ui.obHabitsInit) { ui.obHabitsInit = true; ui.obHabits = TEMPLATES.map((_, i) => obHabitKey(i, 0)); }
       obGo(2);
     }, { cls: 'block', disabled: !ui.obPick.length }))];
 
   if (step === 2) {
-    const rows = picked.flatMap(i => TEMPLATES[i].habits.map(([title, xp], j) => ({ i, j, title, xp, t: TEMPLATES[i], key: obHabitKey(i, j) })));
-    const xpSel = rows.filter(r => ui.obHabits.includes(r.key)).reduce((a, r) => a + r.xp, 0);
+    const rows = picked.flatMap(i => TEMPLATES[i].habits.map(([title, xp, unit, target], j) => ({ i, j, title, xp, unit, target, t: TEMPLATES[i], key: obHabitKey(i, j) })));
+    const selRows = rows.filter(r => ui.obHabits.includes(r.key));
+    // XP de un día tipo: los retos semanales cuentan en proporción a los días que tocan
+    const xpSel = Math.round(selRows.reduce((a, r) => a + (r.unit === 'week' ? r.xp * r.target / 7 : r.xp), 0));
+    const full = selRows.length >= OB_MAX_RETOS;
     const fill = Math.min(100, Math.round(xpSel / DAY_GOAL * 100));
     return [h('div', { class: 'auth ob' },
       obSteps(2),
       h('div', null, h('h1', { class: 'page-title' }, 'Tus primeros retos'), h('p', { class: 'page-sub' }, 'Sugerencias para que tu día 1 no empiece vacío. Desmarca las que no te encajen.')),
       h('div', { class: 'ob-retos', role: 'group', 'aria-label': 'Retos sugeridos' }, rows.map(r => {
         const on = ui.obHabits.includes(r.key);
-        return h('button', { type: 'button', class: 'ob-reto', 'aria-pressed': on ? 'true' : 'false', onclick: () => { ui.obHabits = on ? ui.obHabits.filter(k => k !== r.key) : [...ui.obHabits, r.key]; render(); } },
+        return h('button', { type: 'button', class: 'ob-reto', 'aria-pressed': on ? 'true' : 'false', disabled: !on && full ? true : null, onclick: () => { ui.obHabits = on ? ui.obHabits.filter(k => k !== r.key) : [...ui.obHabits, r.key]; render(); } },
           aico(r.t),
-          h('span', { class: 'ob-reto-txt' }, h('b', null, r.title), h('span', { class: 'small faint' }, r.t.name + ' · cada día')),
+          h('span', { class: 'ob-reto-txt' }, h('b', null, r.title), h('span', { class: 'small faint' }, r.t.name + ' · ' + (r.unit === 'week' ? r.target + '× por semana' : 'cada día'))),
           h('span', { class: 'ob-reto-xp num' }, '+' + r.xp + ' XP'),
           h('span', { class: 'ob-check', 'aria-hidden': 'true' }, on ? icon('check') : null));
       })),
       h('div', { class: 'ob-meter' },
         h('div', { class: 'ob-meter-top' }, h('span', { class: 'mono-label' }, 'Tu día tipo'), h('b', { class: 'num' }, xpSel + ' / ' + DAY_GOAL + ' XP')),
         h('div', { class: 'meter' }, h('i', { style: 'width:' + fill + '%' })),
+        full ? h('span', { class: 'small faint' }, 'Máximo ' + OB_MAX_RETOS + ' retos activos: desmarca uno para cambiarlo.') : null,
         h('span', { class: 'small faint' }, xpSel >= DAY_GOAL ? 'Con estos retos cumples tu día. Registra algo más con la IA y sumas extra.' : 'El resto lo sumas registrando lo que hagas: la IA lo puntúa.')),
       h('div', { class: 'ob-nav' },
         btn('Atrás', () => obGo(1), { cls: 'ghost' }),
-        btn(ui.obHabits.some(k => picked.includes(Number(k.split(':')[0]))) ? 'Siguiente' : 'Seguir sin retos', () => obGo(3))))];
+        btn(selRows.length ? 'Siguiente' : 'Seguir sin retos', () => obGo(3))))];
   }
 
   // Paso 3: proyección a un año + oferta Pro honesta (la prueba es del plan anual)
@@ -2719,7 +2724,7 @@ function viewOnboarding() {
           h('i', { style: 'height:' + Math.max(6, Math.round(Math.sqrt(v / maxV) * 100)) + '%' }),
           h('span', { class: 'mono-label' }, lbl));
       })),
-      h('p', { class: 'hero-sub' }, picked.length + (picked.length === 1 ? ' habilidad' : ' habilidades') + ' · ' + ui.obHabits.filter(k => picked.includes(Number(k.split(':')[0]))).length + ' retos listos para hoy.')),
+      h('p', { class: 'hero-sub' }, picked.length + (picked.length === 1 ? ' habilidad' : ' habilidades') + ' · ' + ui.obHabits.filter(k => picked.includes(Number(k.split(':')[0]))).length + ' retos listos para empezar hoy.')),
     isPro() ? null : h('section', { class: 'card ob-pro' },
       h('div', { class: 'card-head' },
         h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
@@ -3067,16 +3072,21 @@ function buildYearGrid(ser, onSelect, { large = false, initialDay = null, openOn
   const stepPx = large ? 19 : 13;
   let col = 0, todayCol = 0, lastM = '', lastPx = -99;
   const minGap = large ? 32 : 26;
+  // Semanas que hacen falta entre etiquetas para que no se pisen
+  const gapWeeks = Math.ceil(minGap / stepPx);
   for (let k = start; k <= endSun; k = addDays(k, 1)) {
     if (isoDow(k) === 1) {
       const mKey = monthOf(k);
-      if (mKey !== lastM && (col === 0 || Number(k.slice(8)) <= 7)) {
+      // La columna 0 solo lleva el mes de su lunes si a ese mes le quedan semanas
+      // suficientes; si no (p. ej. lunes 30 nov), la etiqueta del mes siguiente le robaría el hueco
+      const fits = col === 0 ? monthOf(addDays(k, 7 * gapWeeks)) === mKey : Number(k.slice(8)) <= 7;
+      if (mKey !== lastM && fits) {
         const px = col * stepPx;
         if (px - lastPx >= minGap) {
           months.push(h('span', { style: `left:${px}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
           lastPx = px;
+          lastM = mKey;
         }
-        lastM = mKey;
       }
       col++;
     }
@@ -3126,7 +3136,7 @@ function yearCard(ser) {
     h('div', { class: 'card-head' },
       h('span', { class: 'card-name', style: 'flex:1' }, 'Tu año'),
       h('span', { class: 'mono-label' }, ser.met + ' / 365')),
-    h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} días · ${ser.frozen} comodines usados`),
+    h('p', { class: 'small muted' }, `Índice máximo ${pct(best)}% · mejor racha ${ser.best} ${ser.best === 1 ? 'día' : 'días'} · ${ser.frozen} ${ser.frozen === 1 ? 'comodín usado' : 'comodines usados'}`),
     scroller,
     h('div', { class: 'strip-legend' }, h('span', { class: 'key' }, h('i', { class: 'y1' }), 'Cumplido', h('i', { class: 'y3' }), 'Doble', h('i', { class: 'frozen' }), 'Comodín', h('i', { class: 'miss' }), 'Fallado')));
 }
@@ -3157,8 +3167,9 @@ function sheetYear(sh) {
   };
   const { scroller, readout, created } = buildYearGrid(ser, renderDay, { large: true, initialDay: initDay });
   renderDay(initDay, ser.list.find(x => x.k === initDay));
-  return [head('Tu año · desde ' + dateLabel(created)),
-    h('p', { class: 'small muted' }, `${ser.met} días cumplidos · ${ser.miss} fallados · ${ser.frozen} comodines usados`),
+  const [cy, cm, cd] = created.split('-');
+  return [head('Tu año · desde el ' + Number(cd) + ' ' + MONTHS[Number(cm) - 1].slice(0, 3) + (cy !== dk().slice(0, 4) ? ' ' + cy : '')),
+    h('p', { class: 'small muted' }, `${ser.met} ${ser.met === 1 ? 'día cumplido' : 'días cumplidos'} · ${ser.miss} ${ser.miss === 1 ? 'fallado' : 'fallados'} · ${ser.frozen} ${ser.frozen === 1 ? 'comodín usado' : 'comodines usados'}`),
     scroller,
     readout,
     detail,
