@@ -495,23 +495,30 @@ function demoApi() {
       const t = today(), u = retoUnit(hb), target = retoTarget(hb);
       if (!u) {
         const e = D.entries.find(x => x.habit_id === id && x.day === t);
-        if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp, count: 0, target: 1 }; }
+        if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: 0, removed: e.xp, count: 0, target: 1 }; }
         if (!onDay(hb.days, t)) fail('habito_no_hoy');
         const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
         return { done: true, xp: n.xp, count: 1, target: 1 };
       }
       const start = u === 'day' ? t : u === 'week' ? weekStart(t) : monthStart(t);
-      const periodEntries = D.entries.filter(x => x.habit_id === id && x.day >= start);
-      if (delta < 0 || periodEntries.length >= target) {
-        const last = periodEntries[periodEntries.length - 1];
-        if (!last) return { done: false, xp: 0, count: 0, target };
-        D.entries = D.entries.filter(x => x !== last); save();
-        const cnt = periodEntries.length - 1;
-        return { done: cnt >= target, xp: last.xp, count: cnt, target };
+      const arr = (Array.isArray(hb.progress) ? hb.progress : []).filter(d => d >= start);
+      if (delta < 0 || arr.length >= target) {
+        if (!arr.length) return { done: false, xp: 0, removed: 0, count: 0, target };
+        arr.pop(); hb.progress = arr;
+        const prev = D.entries.filter(x => x.habit_id === id && x.day >= start);
+        const rem = prev.reduce((s, x) => s + x.xp, 0);
+        if (rem > 0) D.entries = D.entries.filter(x => !(x.habit_id === id && x.day >= start));
+        save();
+        return { done: false, xp: 0, removed: rem, count: arr.length, target };
       }
-      const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
-      const cnt = periodEntries.length + 1;
-      return { done: cnt >= target, xp: n.xp, count: cnt, target };
+      arr.push(t); hb.progress = arr;
+      let xp = 0;
+      if (arr.length >= target) {
+        const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id);
+        xp = n.xp;
+      }
+      save();
+      return { done: arr.length >= target, xp, count: arr.length, target };
     },
     async manualEntry(area, text, minutes) {
       await wait();
@@ -881,6 +888,9 @@ const retoPeriodStart = (hb, tday = dk()) => {
 };
 const retoCount = (hb, tday = dk()) => {
   const start = retoPeriodStart(hb, tday);
+  if (Array.isArray(hb.progress) && hb.progress.length) {
+    return hb.progress.filter(d => d >= start && d <= tday).length;
+  }
   return S.entries.filter(e => e.habit_id === hb.id && e.day >= start && e.day <= tday).length;
 };
 const habitDone = (id, tday = dk()) => {
@@ -3424,25 +3434,39 @@ async function toggleHabit(hb, ev, delta = 1) {
   const cnt = u ? retoCount(hb, t) : (habitDone(hb.id, t) ? 1 : 0);
   const shouldRemove = delta < 0 || cnt >= target;
   const before = { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
-  const snap = { entries: S.entries, day: S.days[t], areaXp: S.areaXp[hb.area_id] };
+  const snap = { entries: S.entries, day: S.days[t], areaXp: S.areaXp[hb.area_id], progress: Array.isArray(hb.progress) ? [...hb.progress] : [] };
   const bumpArea = n => { const a = { ...axp(hb.area_id), area_id: hb.area_id }; a.xp = Math.max(0, a.xp + n); a.xp7 = Math.max(0, a.xp7 + n); S.areaXp[hb.area_id] = a; };
   let add = 0;
   if (!shouldRemove) {
-    const rem = DAY_CAP - (S.days[t] || 0);
-    if (rem <= 0) return toast(ERR.tope_diario);
-    add = Math.min(hb.xp, rem);
-    S.entries = [{ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() }, ...S.entries];
-    S.days[t] = (S.days[t] || 0) + add;
-    bumpArea(add);
-    popXp(ev, add);
+    const nextCnt = cnt + 1;
+    if (u) {
+      const start = retoPeriodStart(hb, t);
+      hb.progress = [...snap.progress.filter(d => d >= start && d <= t), t];
+    }
+    if (nextCnt >= target) {
+      const rem = DAY_CAP - (S.days[t] || 0);
+      if (rem <= 0) { hb.progress = snap.progress; return toast(ERR.tope_diario); }
+      add = Math.min(hb.xp, rem);
+      S.entries = [{ id: 'tmp', habit_id: hb.id, day: t, xp: add, kind: 'habito', area_id: hb.area_id, text: hb.title, created_at: new Date().toISOString() }, ...S.entries];
+      S.days[t] = (S.days[t] || 0) + add;
+      bumpArea(add);
+      popXp(ev, add);
+    }
   } else {
+    if (cnt <= 0) return;
     const start = retoPeriodStart(hb, t);
+    if (u) {
+      const cur = snap.progress.filter(d => d >= start && d <= t);
+      cur.pop();
+      hb.progress = cur;
+    }
     const prev = S.entries.find(e => e.habit_id === hb.id && e.day >= start && e.day <= t);
-    if (!prev) return;
-    const sub = prev.xp;
-    S.entries = S.entries.filter(e => e !== prev);
-    S.days[prev.day] = Math.max(0, (S.days[prev.day] || 0) - sub);
-    bumpArea(-sub);
+    if (prev) {
+      const sub = prev.xp;
+      S.entries = S.entries.filter(e => e !== prev);
+      S.days[prev.day] = Math.max(0, (S.days[prev.day] || 0) - sub);
+      bumpArea(-sub);
+    }
   }
   haptic('tap');
   markJust('h' + hb.id);
@@ -3450,11 +3474,21 @@ async function toggleHabit(hb, ev, delta = 1) {
   try {
     await act('h' + hb.id, async () => {
       const r = await api.toggleHabit(hb.id, shouldRemove ? -1 : 1);
-      if (r && !shouldRemove && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
+      if (r && r.xp > 0 && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
       return r;
-    }, { reload: false, before, ok: r => !shouldRemove && r && r.xp ? `+${r.xp} XP · ${hb.title}` + (u ? ` (${r.count}/${r.target})` : '') : null, undo: r => (!shouldRemove && r && r.xp) ? { label: 'Deshacer', run: () => toggleHabit(hb, null, -1) } : null });
+    }, {
+      reload: false,
+      before,
+      ok: r => {
+        if (shouldRemove || !r) return null;
+        if (r.xp > 0) return `+${r.xp} XP · ${hb.title}` + (u ? ` (${r.count}/${r.target})` : '');
+        return u ? `${hb.title} · ${r.count}/${r.target} (suma al completar ${r.target})` : null;
+      },
+      undo: r => (!shouldRemove && r) ? { label: 'Deshacer', run: () => toggleHabit(hb, null, -1) } : null
+    });
     refreshSoon();
   } catch {
+    hb.progress = snap.progress;
     S.entries = snap.entries;
     if (snap.day == null) delete S.days[t]; else S.days[t] = snap.day;
     if (snap.areaXp) S.areaXp[hb.area_id] = snap.areaXp; else delete S.areaXp[hb.area_id];
