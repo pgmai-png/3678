@@ -2227,6 +2227,9 @@ const b64u = str => { const p = '='.repeat((4 - str.length % 4) % 4); const raw 
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const isStandalone = () => !!navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 const nativeApp = () => (window.AndroidApp && typeof window.AndroidApp.isNativeApp === 'function' && window.AndroidApp.isNativeApp()) ? window.AndroidApp : null;
+// App de tienda (Google Play): las suscripciones digitales deben cobrarse con el sistema de la tienda,
+// así que aquí no se ofrece ni se enlaza la compra de Pro. Quien ya es Pro (pagó en la web) lo sigue siendo.
+const storeBuild = () => { const n = nativeApp(); return !!(n && typeof n.isStoreBuild === 'function' && n.isStoreBuild()); };
 const askNotifPerm = () => new Promise(res => {
   try {
     const p = Notification.requestPermission(r => res(r));
@@ -2613,10 +2616,13 @@ async function shareCard(kind, data) {
 const PRO = { month: 4.99, year: 29.99, life: 79.99, trial: 7, aiFree: 4, aiPro: 30, areasFree: 4, areasPro: 12, habitsFree: 5, habitsPro: 8, leaguesFree: 1 };
 const eur = v => v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const proBadge = () => isPro() ? h('span', { class: 'pro-badge', 'aria-label': 'Pro' }, 'PRO') : null;
-function openPro(from, reason) { track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year', reason: reason || from }); }
+function openPro(from, reason) {
+  if (storeBuild() && !isPro()) { track('pro_blocked_store', { from }); toast('Esta función estará disponible pronto en la app.'); return; }
+  track('pro_view', { from }); openSheet({ type: 'pro', plan: 'year', reason: reason || from });
+}
 // Oferta automática: como mucho una al día, nunca a quien ya es Pro, y siempre con «Ahora no»
 function offerPro(reason, onSkip) {
-  if (isPro() || store.get('p3678_pro_asked', '') === dk()) return false;
+  if (isPro() || storeBuild() || store.get('p3678_pro_asked', '') === dk()) return false;
   store.set('p3678_pro_asked', dk());
   track('pro_view', { from: reason });
   openSheet({ type: 'pro', plan: 'year', reason, onSkip });
@@ -2624,16 +2630,17 @@ function offerPro(reason, onSkip) {
 }
 function proCard(from) {
   const pro = isPro();
+  if (storeBuild() && !pro) return null;
   return h('button', { type: 'button', class: 'card perfil-settings-btn pro-card', onclick: () => openPro(from) },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { class: 'card-name' }, '3678', h('span', { class: 'pro-pct' }, '%'), ' Pro', proBadge()),
-      h('div', { class: 'small faint' }, pro ? (payFailed() ? 'No hemos podido cobrar · Actualiza tu tarjeta' : 'Tu suscripción está activa · Gestionar') : (trialEligible() ? PRO.trial + ' días gratis en el plan anual · ' : '') + 'desde ' + eur(PRO.year / 12) + '/mes')),
+      h('div', { class: 'small faint' }, pro ? (storeBuild() ? 'Tu suscripción está activa' : payFailed() ? 'No hemos podido cobrar · Actualiza tu tarjeta' : 'Tu suscripción está activa · Gestionar') : (trialEligible() ? PRO.trial + ' días gratis en el plan anual · ' : '') + 'desde ' + eur(PRO.year / 12) + '/mes')),
     h('span', { class: 'area-arr', 'aria-hidden': 'true' }, '›'));
 }
 // Abre Checkout o el portal de cliente. Sin claves de Stripe en el servidor: aviso suave, sin error rojo.
 async function proGo(sh, action, plan) {
-  if (ui.busy.pro) return;
+  if (ui.busy.pro || storeBuild()) return;
   ui.busy.pro = true; sh.soon = false; renderSheet();
   try {
     const r = await api.stripe(action, plan ? { plan } : {});
@@ -2666,12 +2673,14 @@ function sheetPro(sh) {
     tema: 'Desbloquea los temas visuales exclusivos Esmeralda y Ámbar.',
     informe: 'Consigue tu informe semanal redactado por la IA con tus puntos fuertes y dónde mejorar.',
   }[sh.reason];
-  const failed = pro && payFailed() ? h('div', { class: 'notice bad', role: 'status' }, h('b', null, 'No hemos podido cobrar tu renovación.'),
+  const failed = pro && payFailed() && !storeBuild() ? h('div', { class: 'notice bad', role: 'status' }, h('b', null, 'No hemos podido cobrar tu renovación.'),
     h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Stripe lo reintentará unos días y mientras tanto sigues siendo Pro. Actualiza tu tarjeta en «Gestionar suscripción» para no perderlo.')) : null;
   const soon = sh.soon ? h('div', { class: 'notice info', role: 'status' }, h('b', null, 'Pagos activándose muy pronto.'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Aún no se puede contratar Pro. Mientras tanto, todo lo demás sigue gratis.')) : null;
   let cta;
   if (DEMO) {
     cta = btn(pro ? 'Salir de la vista Pro (demo)' : 'Previsualizar Pro (demo)', () => { store.set('p3678_demo_pro', !pro); toast(pro ? 'Vista Free' : 'Vista Pro activada (solo demo)'); render(); renderSheet(); }, { cls: 'block' + (pro ? ' ghost' : ''), ico: 'chispa' });
+  } else if (pro && storeBuild()) {
+    cta = h('p', { class: 'small muted', style: 'text-align:center' }, 'Tu suscripción se gestiona desde la web de 3678%, con la misma cuenta.');
   } else if (pro) {
     cta = btn('Gestionar suscripción', () => proGo(sh, 'portal'), { cls: 'block', ico: 'ajustes', busy: ui.busy.pro });
   } else {
@@ -2712,7 +2721,7 @@ function sheetPro(sh) {
     sh.reason && !pro ? btn('Ahora no', () => { if (sh.onSkip) sh.onSkip(); else closeSheet(); }, { cls: 'block ghost' }) : null,
     h('p', { class: 'small faint', style: 'text-align:center' }, DEMO
       ? 'Modo demo: no se cobra nada; el interruptor solo cambia la vista.'
-      : pro ? 'Cambia de plan, actualiza el pago o cancela desde «Gestionar suscripción».'
+      : pro ? (storeBuild() ? '' : 'Cambia de plan, actualiza el pago o cancela desde «Gestionar suscripción».')
         : 'Precios con IVA incluido. Pago seguro con Stripe. Cancela cuando quieras desde «Gestionar suscripción».')];
 }
 
@@ -3034,7 +3043,7 @@ function viewOnboarding() {
           h('span', { class: 'mono-label' }, lbl));
       })),
       h('p', { class: 'hero-sub' }, picked.length + (picked.length === 1 ? ' habilidad' : ' habilidades') + ' · ' + ui.obHabits.filter(k => picked.includes(Number(k.split(':')[0]))).length + ' retos listos para empezar hoy.')),
-    isPro() ? null : h('section', { class: 'card ob-pro' },
+    isPro() || storeBuild() ? null : h('section', { class: 'card ob-pro' },
       h('div', { class: 'card-head' },
         h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
         h('div', { style: 'flex:1;min-width:0' },
@@ -3807,7 +3816,7 @@ function render() {
     me.classList.toggle('on', inPerfil);
     me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
     const pro = isPro(), pill = document.getElementById('go-pro');
-    pill.hidden = false; pill.textContent = pro ? 'PRO' : 'Pro';
+    pill.hidden = storeBuild() && !pro; pill.textContent = pro ? 'PRO' : 'Pro';
     pill.classList.toggle('is-pro', pro);
     pill.setAttribute('aria-label', pro ? 'Tu suscripción 3678% Pro' : 'Ver 3678% Pro');
     if (!pro && PRO_THEMES.some(t => t[0] === ui.theme)) applyTheme('auto');

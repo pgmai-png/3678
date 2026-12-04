@@ -2,22 +2,26 @@ apply plugin: 'com.android.application'
 
 android {
     namespace 'com.p3678.app'
-    compileSdk 34
+    // Google Play exige Android 16 (API 36) para apps nuevas desde el 31/08/2026
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.p3678.app'
         minSdk 24
-        targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        targetSdk 36
+        // Cada subida a Play necesita un versionCode mayor: en CI sale del número de ejecución
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger() + 100)
+        versionName '1.1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
     }
 
+    // Clave de subida fija (Play App Signing). Llega por secretos de GitHub, nunca desde el repo.
     signingConfigs {
         release {
             def ksPass = System.getenv('KEYSTORE_PASS') ?: (project.findProperty('KEYSTORE_PASS') ?: '')
-            storeFile file('release.keystore')
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'release.keystore')
+            storeType 'pkcs12'
             storePassword ksPass
-            keyAlias 'p3678'
+            keyAlias System.getenv('KEYSTORE_ALIAS') ?: 'p3678'
             keyPassword ksPass
         }
     }

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- Gráfico de cabecera de Google Play (1024×500). Se renderiza a store/feature-graphic.png. -->
+<html lang="es"><head><meta charset="UTF-8"><style>
+*{margin:0;box-sizing:border-box}
+body{width:1024px;height:500px;overflow:hidden;background:radial-gradient(120% 140% at 85% 10%,#22307a 0%,#0b1028 45%,#070A15 100%);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#E8ECF8;position:relative}
+.wrap{position:absolute;left:64px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:18px;width:520px;z-index:2}
+.logo{display:flex;align-items:center;gap:18px}
+.logo img{width:84px;height:84px}
+.mark{font-weight:900;font-size:76px;letter-spacing:-.045em;line-height:1}
+.mark span{color:#7C8CFF}
+h1{font-size:40px;line-height:1.1;font-weight:800;letter-spacing:-.02em}
+p{font-size:21px;color:#A9B1CC;line-height:1.35}
+.eq{font:600 18px ui-monospace,Consolas,monospace;color:#7C8CFF;letter-spacing:.02em}
+svg{position:absolute;right:0;bottom:0;width:560px;height:420px;z-index:1}
+</style></head><body>
+<div class="wrap">
+  <div class="logo"><img src="../icon.svg" alt=""><div class="mark">3678<span>%</span></div></div>
+  <h1>Mejora un 1% cada día.</h1>
+  <p>Retos, misiones con IA y una liga mensual con tus amigos.</p>
+  <div class="eq">1,01³⁶⁵ = 37,78 → +3678%</div>
+</div>
+<svg viewBox="0 0 560 420" aria-hidden="true">
+  <defs>
+    <linearGradient id="c" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#4A6BFF"/><stop offset=".6" stop-color="#58B8FF"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4D8BFF" stop-opacity=".35"/><stop offset="1" stop-color="#2B3CE6" stop-opacity="0"/></linearGradient>
+    <filter id="g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <path d="M40 390 C200 386 320 352 400 268 C440 224 468 168 486 96 C490 150 500 300 520 420 L40 420 Z" fill="url(#a)"/>
+  <path d="M40 392 C200 395 320 402 400 404 C440 405 468 406 486 407" fill="none" stroke="#FFB4A6" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 12" opacity=".7"/>
+  <path d="M40 390 C200 386 320 352 400 268 C440 224 468 168 486 96" fill="none" stroke="url(#c)" stroke-width="12" stroke-linecap="round" filter="url(#g)"/>
+  <circle cx="486" cy="96" r="12" fill="#fff" filter="url(#g)"/>
+</svg>
+</body></html>

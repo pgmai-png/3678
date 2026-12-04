@@ -41,7 +41,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         android.app.Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new android.app.Notification.Builder(context, CHANNEL_ID)
             : new android.app.Notification.Builder(context);
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_stat_3678)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)

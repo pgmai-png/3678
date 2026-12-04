@@ -1,7 +1,15 @@
-name: Build Android APK
+name: Build Android (AAB para Google Play + APK)
 
+# Firma SIEMPRE con la misma clave de subida (secretos KEYSTORE_B64 y KEYSTORE_PASS).
+# Antes se generaba una clave nueva en cada compilación: Google Play la rechaza y los usuarios
+# no podían actualizar el APK encima del anterior. Se crea una vez con tools/crear-clave-android.py.
 on:
   workflow_dispatch:
+    inputs:
+      solo_compilar:
+        description: "Solo comprobar que compila (clave desechable, no publica nada)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,6 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Comprobar la clave de firma
+        if: ${{ !inputs.solo_compilar }}
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
+            echo "::error::Faltan los secretos KEYSTORE_B64 y KEYSTORE_PASS. Ejecuta tools/crear-clave-android.py una vez."
+            exit 1
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -21,41 +40,49 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: 8.11.1
 
-      - name: Prepare icons and signing keystore
+      - name: Iconos y clave de firma
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           mkdir -p android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/res/mipmap-xxhdpi
           cp icon-512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           cp icon-192.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
-          keytool -genkeypair -v \
-            -keystore android/app/release.keystore \
-            -alias p3678 \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass p3678keystore -keypass p3678keystore \
-            -dname "CN=3678, OU=App, O=3678, L=Madrid, ST=Madrid, C=ES"
+          if [ "${{ inputs.solo_compilar }}" = "true" ]; then
+            keytool -genkeypair -keystore "$RUNNER_TEMP/upload.p12" -storetype PKCS12 -alias p3678 -keyalg RSA -keysize 2048 -validity 365 -storepass solocompilar -keypass solocompilar -dname "CN=prueba"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+          fi
 
-      - name: Build release APK
+      - name: Compilar AAB y APK de release
         working-directory: android
         env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || 'p3678keystore' }}
-        run: gradle assembleRelease --no-daemon
+          KEYSTORE_FILE: ${{ runner.temp }}/upload.p12
+          KEYSTORE_PASS: ${{ inputs.solo_compilar && 'solocompilar' || secrets.KEYSTORE_PASS }}
+        run: gradle bundleRelease assembleRelease --no-daemon
 
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk 3678.apk
+      - name: Preparar archivos
+        run: |
+          cp android/app/build/outputs/bundle/release/app-release.aab 3678.aab
+          cp android/app/build/outputs/apk/release/app-release.apk 3678.apk
+          rm -f "$RUNNER_TEMP/upload.p12"
 
-      - name: Upload APK artifact
+      - name: Subir AAB (para Google Play) y APK
         uses: actions/upload-artifact@v4
         with:
-          name: 3678-apk
-          path: 3678.apk
+          name: 3678-android-${{ github.run_number }}
+          path: |
+            3678.aab
+            3678.apk
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Publicar APK en GitHub Releases
+        if: ${{ !inputs.solo_compilar }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete android-latest --yes 2>/dev/null || true
           gh release create android-latest 3678.apk \
             --title "3678% para Android (APK)" \
-            --notes "APK oficial de 3678% para Android. Conectada al mismo servidor y ligas que la versión web / iPhone."
+            --notes "APK de 3678% para Android, firmado con la clave oficial. Se actualiza encima de la versión anterior."

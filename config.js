@@ -4,5 +4,8 @@
 // Si supabaseUrl está vacío, la app arranca en MODO DEMO (datos solo en este navegador, IA simulada).
 window.APP_CONFIG = {
   supabaseUrl: 'https://hbbohenhfndohjtkdsyf.supabase.co',
-  supabaseKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhiYm9oZW5oZm5kb2hqdGtkc3lmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxMzM5NjcsImV4cCI6MjExMTcwOTk2N30.svslN425W6IVbzNDkVIhttgmDvqlR0AMAmy0b1IdRI4'
+  supabaseKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhiYm9oZW5oZm5kb2hqdGtkc3lmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYxMzM5NjcsImV4cCI6MjExMTcwOTk2N30.svslN425W6IVbzNDkVIhttgmDvqlR0AMAmy0b1IdRI4',
+  // Correo público de soporte (aparece en Privacidad, Términos y en la página de borrar cuenta).
+  // Google Play y Stripe exigen uno. Usa uno de soporte, no tu correo personal.
+  contactEmail: ''
 };
