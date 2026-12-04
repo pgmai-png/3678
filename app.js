@@ -1633,9 +1633,10 @@ function viewLiga() {
   const posEl = h('span');
   countUp(posEl, 'pos' + lg.id, g.pos, v => Math.round(v), g.pos);
   const jPos = justAnim('pos' + lg.id, 600);
+  const metTodayCnt = rows.filter(r => r.todayMet).length;
   out.push(h('section', { class: 'board', 'aria-label': 'Clasificación del mes' },
     h('div', { class: 'board-head' }, h('span', { class: 'board-pos' + (jPos ? ' just' : ''), vars: jPos }, posEl, h('sup', null, 'º')),
-      h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + rows.length + (rows.length === 1 ? ' JUGADOR' : ' JUGADORES')))),
+      h('div', { class: 'board-gap' }, g.text, h('span', { class: 'faint' }, 'QUEDAN ' + daysLeftInMonth() + ' DÍAS · ' + metTodayCnt + '/' + rows.length + ' CUMPLIDOS HOY'))),
     h('div', { class: 'lanes' }, rows.map((r, i) => h('button', { type: 'button', class: 'lane' + (r.isMe ? ' me' : ''), 'data-flip': lg.id + ':' + r.user_id, vars: { '--pc': color(r.color) }, 'aria-label': 'Ver ficha de ' + r.username, onclick: () => openSheet({ type: 'rival', user: r.user_id }) },
       h('span', { class: 'p' }, i + 1),
       h('span', { class: 'n' }, avatar(r.username, r.color), h('span', null, r.isMe ? r.username + ' (tú)' : r.username), r.isMe ? proBadge() : null, rows.length >= 2 && i === rows.length - 1 ? h('span', { class: 'pledge-tag' }, 'Ruleta') : null),
@@ -2387,6 +2388,42 @@ function drawRouletteCard(ctx, d) {
   ctx.fillText('▲ GANÓ ' + d.winner.toUpperCase() + ' · ' + d.winnerXp + ' XP', cx, 1174);
   cardFooter(ctx, 'Liga mensual entre amigos');
 }
+function drawMonthCard(ctx) {
+  const ser = mySeries();
+  const t = dk(), curM = monthOf(t);
+  const mDays = ser.list.filter(p => monthOf(p.k) === curM);
+  const mXp = mDays.reduce((a, p) => a + p.xp, 0);
+  const mMet = mDays.filter(p => p.st === 'met').length;
+  const topArea = [...S.areas].sort((a, b) => axp(b.id).xp - axp(a.id).xp)[0];
+  const topLv = topArea ? levelInfo(axp(topArea.id).xp, 25).level : 1;
+  const x0 = 76, x1 = CARD.w - 76;
+  cardBase(ctx, 'Resumen de ' + monthName(curM) + ' · ' + (S.me ? S.me.username : ''));
+  ctx.textAlign = 'left';
+  setFont(ctx, `500 22px ${F_MONO}`, 2.5); ctx.fillStyle = CARD.t3;
+  ctx.fillText('XP SUMADA ESTE MES', x0, 290);
+  fitFont(ctx, nf0.format(mXp) + ' XP', 850, 152, F_DISP, x1 - x0, 80);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillText(nf0.format(mXp) + ' XP', x0, 440);
+  setFont(ctx, `600 32px ${F_DISP}`); ctx.fillStyle = CARD.up;
+  ctx.fillText(`▲ ${mMet} ${mMet === 1 ? 'día cumplido' : 'días cumplidos'} este mes · Índice ${pct(ser.idx)}%`, x0, 510);
+  // Tarjeta de habilidad estrella
+  rrect(ctx, x0, 580, x1 - x0, 220, 28); ctx.fillStyle = 'rgba(23,32,63,.76)'; ctx.fill(); ctx.strokeStyle = CARD.line; ctx.lineWidth = 2; ctx.stroke();
+  setFont(ctx, `500 20px ${F_MONO}`, 2); ctx.fillStyle = CARD.t3;
+  ctx.fillText('HABILIDAD PRINCIPAL', x0 + 34, 636);
+  fitFont(ctx, topArea ? topArea.name : 'En marcha', 800, 62, F_DISP, x1 - x0 - 68, 36);
+  ctx.fillStyle = CARD.t1; ctx.fillText(topArea ? topArea.name : 'En marcha', x0 + 34, 718);
+  setFont(ctx, `600 24px ${F_MONO}`); ctx.fillStyle = CARD.sky;
+  ctx.fillText('Nivel ' + topLv + ' · ' + rankOf(levelInfo(totalXp(), 60).level), x0 + 34, 766);
+  // Stats inferiores
+  const stats = [[ser.streak, 'RACHA ACTUAL'], [ser.best, 'MEJOR RACHA'], [S.areas.length, 'HABILIDADES'], [ser.met, 'DÍAS TOTALES']];
+  const bw = (x1 - x0 - 3 * 16) / 4;
+  stats.forEach(([v, l], i) => {
+    const bx = x0 + i * (bw + 16);
+    rrect(ctx, bx, 860, bw, 150, 22); ctx.fillStyle = 'rgba(23,32,63,.72)'; ctx.fill(); ctx.strokeStyle = CARD.line; ctx.lineWidth = 2; ctx.stroke();
+    fitFont(ctx, String(v), 800, 64, F_DISP, bw - 36, 30); ctx.fillStyle = CARD.t1; ctx.fillText(String(v), bx + 22, 944);
+    setFont(ctx, `500 16px ${F_MONO}`, 1.2); ctx.fillStyle = CARD.t3; ctx.fillText(l, bx + 22, 982);
+  });
+  cardFooter(ctx, 'Tu mes en 3678% · 1% cada día');
+}
 async function shareCard(kind, data) {
   if (cardBusy) return;
   cardBusy = true;
@@ -2396,13 +2433,17 @@ async function shareCard(kind, data) {
     cv.width = CARD.w; cv.height = CARD.h;
     const ctx = cv.getContext('2d');
     if (!ctx) throw new Error('canvas');
-    if (kind === 'ruleta') drawRouletteCard(ctx, data); else drawProgressCard(ctx);
+    if (kind === 'ruleta') drawRouletteCard(ctx, data);
+    else if (kind === 'mes') drawMonthCard(ctx);
+    else drawProgressCard(ctx);
     const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
     if (!blob) throw new Error('png');
     const name = `3678-${kind}-${dk()}.png`;
     const text = kind === 'ruleta'
       ? `Ruleta de ${data.month} en «${data.league}»: le toca a ${data.loser} → ${data.result}. ${appUrl()}`
-      : `Mi progreso en 3678%: ${pct(mySeries().idx)}% · 1% cada día. ${appUrl()}`;
+      : kind === 'mes'
+        ? `Mi mes en 3678%: ${pct(mySeries().idx)}% · 1% cada día. ${appUrl()}`
+        : `Mi progreso en 3678%: ${pct(mySeries().idx)}% · 1% cada día. ${appUrl()}`;
     track('share_card', { kind });
     let file = null;
     try { file = new File([blob], name, { type: 'image/png' }); } catch { /* WebView antigua: se descarga */ }
@@ -2678,15 +2719,32 @@ function viewAuth() {
       h('span', { class: 'lp-feat-ico' }, icon(ic)),
       h('h3', null, title),
       h('p', null, text)));
+  const qDays = ui.lpDays || 7;
+  const qFocus = ui.lpFocus != null ? ui.lpFocus : 0;
+  const qWeeks = 52;
+  const qUp = Math.round(qDays * qWeeks);
+  const qDown = Math.round((7 - qDays) * qWeeks * 0.25);
+  const qIdx = Math.pow(1.01, qUp) * Math.pow(0.99, qDown);
+  const quiz = h('div', { class: 'lp-quiz' },
+    h('div', { class: 'lp-quiz-top' },
+      h('span', { class: 'mono-label' }, 'Calcula tu año en 10 s'),
+      h('b', { class: 'num up' }, 'En 1 año: ' + pct(qIdx) + '%')),
+    h('div', { class: 'lp-quiz-row' },
+      h('span', { class: 'small faint' }, 'Días por semana:'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Días por semana' },
+        [3, 5, 7].map(d => h('button', { type: 'button', 'aria-pressed': qDays === d ? 'true' : 'false', onclick: () => { ui.lpDays = d; render(); } }, d + 'd')))),
+    h('div', { class: 'tags', style: 'margin:0;padding:0' },
+      [0, 1, 2, 6].map(i => h('button', { type: 'button', 'aria-pressed': qFocus === i ? 'true' : 'false', onclick: () => { ui.lpFocus = i; ui.obPick = [i]; render(); } }, aico(TEMPLATES[i]), TEMPLATES[i].name))));
   return [h('div', { class: 'lp' },
     h('header', { class: 'lp-hero lp-in' },
       h('div', { class: 'lp-brand' }, h('span', { class: 'auth-mark', 'aria-label': '3678 por ciento' }, '3678', h('span', null, '%'))),
       h('span', { class: 'lp-badge', 'aria-label': '1,01 elevado a 365 es igual a más 3678 por ciento' },
         h('span', { class: 'lp-badge-dot' }), h('span', null, '1,01', h('sup', null, '365'), ' = ', h('b', null, '+3.678%'))),
       h('h1', { class: 'lp-title' }, 'Mejora un 1% cada día.', h('br'), h('span', null, 'En un año, eres otro.')),
-      h('p', { class: 'lp-lead' }, 'Hábitos, misiones puntuadas con IA y una liga mensual con tus amigos. Cada día que cumples, tu índice sube un 1%. Cada día que fallas, baja.'),
+      h('p', { class: 'lp-lead' }, 'Retos diarios, misiones puntuadas con IA y una liga mensual con tus amigos. Cada día que cumples, tu índice sube un 1%. Cada día que fallas, baja.'),
+      quiz,
       h('div', { class: 'lp-ctas' },
-        btn('Empezar gratis', () => openAuth('up'), { cls: 'lp-cta', ico: 'sube' }),
+        btn('Guardar mi plan y empezar gratis', () => { if (!ui.obPick.length) ui.obPick = [qFocus]; openAuth('up'); }, { cls: 'lp-cta', ico: 'sube' }),
         h('button', { type: 'button', class: 'lp-login', onclick: () => openAuth('in') }, 'Ya tengo cuenta')),
       h('p', { class: 'trust lp-trust' }, 'Gratis · sin anuncios · datos en la UE')),
     h('section', { id: 'acceso', class: 'lp-panel' + (open ? ' open' : ''), 'aria-label': 'Acceso' },
@@ -3148,8 +3206,8 @@ function sheetProgress() {
       stat('Este mes', gMonth),
       stat('Este año', gYear)),
     h('div', { class: 'actions' },
-      btn('Cerrar', closeSheet, { cls: 'ghost' }),
-      btn('Compartir', () => shareCard('progreso'), { ico: 'compartir' }))];
+      btn('Compartir mes', () => shareCard('mes'), { cls: 'ghost', ico: 'compartir' }),
+      btn('Compartir año', () => shareCard('progreso'), { ico: 'compartir' }))];
 }
 
 // Mapa del año: empieza el día que te creaste la cuenta y cubre los 365 días hacia delante

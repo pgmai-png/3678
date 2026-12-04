@@ -907,3 +907,8 @@ body.signed-out main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 .burst i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--c,var(--up));animation:burst-out .7s var(--ease) forwards}
 @keyframes burst-out{from{opacity:1;transform:translate(0,0) scale(1)}to{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.3)}}
 .pro-plan.pro-life{grid-column:1/-1;text-align:left;align-items:flex-start}
+.lp-quiz{width:100%;max-width:440px;margin:4px auto;padding:14px;border-radius:18px;background:color-mix(in srgb,var(--s1) 88%,transparent);border:1px solid var(--line2);display:flex;flex-direction:column;gap:10px;text-align:left}
+.lp-quiz-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lp-quiz-top b{font-size:15px}
+.lp-quiz-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.lp-quiz-row .seg{min-width:150px}
