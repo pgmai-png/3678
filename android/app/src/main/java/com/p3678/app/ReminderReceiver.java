@@ -9,7 +9,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
 
 public class ReminderReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "p3678_daily";
@@ -18,11 +22,20 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        showNotification(context, "3678% · tu 1% de hoy", "Aún estás a tiempo de sumar tus 50 XP de hoy.");
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        // Solo avisa si hoy aún no has cumplido: la app guarda el día cumplido (hora de Madrid, como el servidor)
+        if (!today().equals(prefs.getString("met_day", ""))) {
+            showNotification(context, "3678% · tu 1% de hoy", "Aún estás a tiempo de sumar tus 50 XP de hoy.");
+        }
         if (prefs.getBoolean("remind", false)) {
             schedule(context, prefs.getInt("remind_hour", 21));
         }
+    }
+
+    public static String today() {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        f.setTimeZone(TimeZone.getTimeZone("Europe/Madrid"));
+        return f.format(new Date());
     }
 
     public static void showNotification(Context context, String title, String body) {

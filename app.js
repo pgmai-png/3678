@@ -3797,7 +3797,17 @@ function placePill(instant) {
   pill.classList.remove('off');
   if (jump) { void pill.offsetWidth; pill.classList.remove('instant'); }
 }
+// App de Android: le dice al recordatorio nativo si hoy ya está cumplido (solo cuando cambia)
+function syncNativeMet() {
+  const apk = nativeApp();
+  if (!apk || typeof apk.setTodayMet !== 'function' || !S.loaded || !S.me) return;
+  const met = mySeries().todayMet ? dk() : '';
+  if (met === ui.nativeMet) return;
+  ui.nativeMet = met;
+  try { apk.setTodayMet(met); } catch { /* APK antigua */ }
+}
 function render() {
+  syncNativeMet();
   const main = document.getElementById('main');
   const top = document.getElementById('top'), nav = document.getElementById('nav');
   const signedIn = api.hasSession();

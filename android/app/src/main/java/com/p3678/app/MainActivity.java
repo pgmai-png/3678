@@ -173,6 +173,12 @@ public class MainActivity extends Activity {
             saveAndSchedule(hour);
             return true;
         }
+        // La web avisa cuando hoy está cumplido (o deja de estarlo) para que el recordatorio no moleste
+        @JavascriptInterface public void setTodayMet(String day) {
+            String d = day == null ? "" : day;
+            if (!d.isEmpty() && !d.matches("\\d{4}-\\d{2}-\\d{2}")) return;
+            getSharedPreferences(ReminderReceiver.PREFS, MODE_PRIVATE).edit().putString("met_day", d).apply();
+        }
         @JavascriptInterface public void cancelDailyReminder() {
             SharedPreferences prefs = getSharedPreferences(ReminderReceiver.PREFS, MODE_PRIVATE);
             prefs.edit().putBoolean("remind", false).apply();
