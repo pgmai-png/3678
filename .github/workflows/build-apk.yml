@@ -68,6 +68,16 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk 3678.apk
           rm -f "$RUNNER_TEMP/upload.p12"
 
+      - name: Verificar lo generado (Android objetivo, versión, permisos y firma)
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging 3678.apk > badging.txt
+          grep -E "^package:|targetSdkVersion|sdkVersion|uses-permission" badging.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BT/apksigner" verify --print-certs 3678.apk | grep -E "Signer #1 certificate (DN|SHA-256)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -q "targetSdkVersion:'36'" badging.txt || { echo "::error::targetSdk no es 36"; exit 1; }
+          unzip -l 3678.aab | grep -q "base/manifest/AndroidManifest.xml" || { echo "::error::AAB sin manifiesto"; exit 1; }
+          ls -l 3678.aab 3678.apk | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Subir AAB (para Google Play) y APK
         uses: actions/upload-artifact@v4
         with:
