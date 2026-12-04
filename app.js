@@ -2223,9 +2223,7 @@ function sheetHabit(sh) {
       try {
         const res = await api.ia('habito', { area_id: st.area, title: clean });
         if (res && res.xp) xp = res.xp;
-      } catch (e) {
-        if (!(e instanceof AppError && /IA|límite|saturada|configurada/i.test(e.message))) throw e;
-      }
+      } catch { /* si la IA falla o tarda, usa XP base sin bloquear la creación */ }
       await api.saveHabit({ id: x.id, area_id: st.area, title: clean, xp, days: st.days, weekly_target: st.mode === 'flex' ? st.weekly : null });
       return xp;
     }, { ok: xp => (x.id ? 'Hábito guardado' : 'Hábito creado') + ' · +' + xp + ' XP' });
