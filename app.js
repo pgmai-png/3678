@@ -145,6 +145,11 @@ const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const onDay = (mask, k) => ((mask == null ? 127 : mask) & (1 << (isoDow(k) - 1))) !== 0;
 const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
+const weekStart = (k = dk()) => addDays(k, -(isoDow(k) - 1));
+const monthStart = (k = dk()) => k.slice(0, 8) + '01';
+const daysInMonth = (k = dk()) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const missionPeriodStart = (kind, t = dk()) => kind === 'diaria' ? t : kind === 'semanal' ? weekStart(t) : monthStart(t);
+const missionDoneInPeriod = (m, t = dk()) => m.status === 'hecha' || S.entries.some(e => e.mission_id === m.id && e.day >= missionPeriodStart(m.kind, t));
 const endOfWeek = (k = dk()) => addDays(k, 7 - isoDow(k));
 const endOfMonth = (k = dk()) => { const [y, m] = k.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return `${y}-${String(m).padStart(2, '0')}-${String(last).padStart(2, '0')}`; };
 const daysLabel = mask => {
@@ -390,8 +395,8 @@ function demoApi() {
     if (D.missions.filter(m => m.status === 'activa' && m.expires_on >= today()).length >= 15) fail('demasiadas_misiones');
     const [lo, hi] = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] }[kind];
     const t = today();
-    const expires_on = kind === 'diaria' ? t : kind === 'semanal' ? endOfWeek(t) : endOfMonth(t);
-    const target_days = kind === 'reto' ? diffDays(t, expires_on) + 1 : 1;
+    const expires_on = pledge ? (kind === 'diaria' ? t : kind === 'semanal' ? endOfWeek(t) : endOfMonth(t)) : '2099-12-31';
+    const target_days = kind === 'reto' ? daysInMonth(t) : 1;
     const m = { id: uid(), user_id: ME, area_id: area, kind, title: String(title).slice(0, 120), detail: detail || '', xp: clamp(xp | 0, lo, hi), source, category: String(category || '').slice(0, 30), pledge: !!pledge, target_days, progress_days: [], status: 'activa', expires_on, done_at: null, created_at: new Date().toISOString() };
     D.missions.push(m);
     return m;
@@ -485,23 +490,37 @@ function demoApi() {
       await wait();
       const m = D.missions.find(x => x.id === id); if (!m || m.status !== 'activa') fail('mision_invalida');
       const t = today();
-      if (m.expires_on < t) fail('mision_caducada');
-      const target = m.target_days || 1;
-      if (target > 1) {
-        const days = Array.isArray(m.progress_days) ? [...m.progress_days] : [];
+      if (m.pledge && m.expires_on < t) fail('mision_caducada');
+      const start = missionPeriodStart(m.kind, t);
+      const isChallenge = m.kind === 'reto' || (m.target_days || 1) > 1;
+      if (isChallenge) {
+        const target = m.pledge ? (m.target_days || 30) : daysInMonth(t);
+        const days = (Array.isArray(m.progress_days) ? m.progress_days : []).filter(d => m.pledge || d >= start);
         if (days.includes(t)) {
-          m.progress_days = days.filter(d => d !== t); save();
+          m.progress_days = days.filter(d => d !== t);
+          D.entries = D.entries.filter(e => !(e.mission_id === m.id && e.day >= start));
+          save();
           return { done: false, today: false, days: m.progress_days.length, target, xp: 0 };
         }
-        days.push(t);
-        m.progress_days = days;
+        days.push(t); m.progress_days = days;
         if (days.length >= target) {
           const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
-          m.status = 'hecha'; m.done_at = new Date().toISOString(); save();
+          if (m.pledge) m.status = 'hecha';
+          m.done_at = new Date().toISOString(); save();
           return { done: true, today: true, days: days.length, target, xp: e.xp };
         }
         save();
         return { done: false, today: true, days: days.length, target, xp: 0 };
+      }
+      if (!m.pledge) {
+        const prev = D.entries.filter(e => e.mission_id === m.id && e.day >= start);
+        if (prev.length) {
+          const xp = prev.reduce((s, e) => s + e.xp, 0);
+          D.entries = D.entries.filter(e => !(e.mission_id === m.id && e.day >= start));
+          save(); return { done: false, xp };
+        }
+        const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
+        m.done_at = new Date().toISOString(); save(); return { done: true, xp: e.xp };
       }
       const e = award(m.area_id, 'mision', m.title, m.xp, '', '', null, m.id);
       m.status = 'hecha'; m.done_at = new Date().toISOString(); save(); return { done: true, xp: e.xp };
@@ -1292,11 +1311,15 @@ function missionRow(m) {
   const a = areaById(m.area_id);
   const t = dk();
   const left = diffDays(t, m.expires_on);
-  const exp = left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días';
-  const target = m.target_days || 1;
-  const isChallenge = target > 1;
-  const pDays = Array.isArray(m.progress_days) ? m.progress_days : [];
+  const exp = m.pledge
+    ? (left <= 0 ? 'Caduca hoy' : left === 1 ? 'Caduca mañana' : 'Quedan ' + (left + 1) + ' días')
+    : (m.kind === 'diaria' ? 'Todos los días' : m.kind === 'semanal' ? 'Cada semana' : 'Cada mes');
+  const isChallenge = m.kind === 'reto' || (m.target_days || 1) > 1;
+  const target = isChallenge ? (m.pledge ? (m.target_days || 30) : daysInMonth(t)) : 1;
+  const pDays = Array.isArray(m.progress_days) ? (m.pledge ? m.progress_days : m.progress_days.filter(d => d >= monthStart(t))) : [];
   const todayDone = isChallenge && pDays.includes(t);
+  const donePeriod = missionDoneInPeriod(m, t);
+  const checked = isChallenge ? todayDone : donePeriod;
   const cnt = pDays.length;
   const accentC = m.pledge ? 'var(--down)' : color(a ? a.color : 0);
   const onCheck = ev => { haptic('tap'); return act('m' + m.id, async () => {
@@ -1308,20 +1331,21 @@ function missionRow(m) {
     ok: r => {
       if (isChallenge && r && !r.done) return r.today ? `Día ${r.days} de ${r.target} marcado` : `Día de hoy desmarcado (${r.days}/${r.target})`;
       if (isChallenge && r && r.done) return `+${r.xp} XP · ¡Reto de ${r.target} días completado!`;
+      if (r && !r.done) return 'Misión desmarcada';
       return '+' + (r ? r.xp : m.xp) + ' XP · ' + (m.pledge ? 'compromiso cumplido' : 'misión cumplida');
     },
     undo: r => r && r.done ? { label: 'Deshacer', run: () => act('um' + m.id, () => api.uncompleteMission(m.id), { ok: 'Misión desmarcada' }).catch(() => {}) } : null
   }).catch(() => {}); };
 
-  return h('div', { class: 'row' + (m.pledge ? ' pledge' : '') },
-    checkBtn(todayDone, 'm' + m.id, { '--c': accentC }, { 'aria-label': (isChallenge ? (todayDone ? 'Desmarcar hoy en ' : 'Marcar hoy en ') : 'Completar ') + m.title, disabled: ui.busy['m' + m.id], onclick: onCheck }),
+  return h('div', { class: 'row' + (m.pledge ? ' pledge' : '') + (donePeriod ? ' done' : '') },
+    checkBtn(checked, 'm' + m.id, { '--c': accentC }, { 'aria-label': (isChallenge ? (todayDone ? 'Desmarcar hoy en ' : 'Marcar hoy en ') : (donePeriod ? 'Desmarcar ' : 'Completar ')) + m.title, disabled: ui.busy['m' + m.id], onclick: onCheck }),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, m.title),
       m.detail ? h('div', { class: 'mission-detail' }, m.detail) : null,
       isChallenge ? h('div', { class: 'reto-prog' },
         bar(cnt / target * 100, accentC, 'ret' + m.id),
         h('span', { class: 'num' }, cnt + '/' + target + ' días' + (todayDone ? ' · Hoy ✓' : ''))) : null,
-      h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (left <= 0 ? ' soon' : '') }, exp))),
+      h('div', { class: 'row-meta' }, m.pledge ? h('span', { class: 'pledge-tag' }, 'Compromiso · −1% si falla') : null, h('span', { class: 'kind ' + m.kind }, KIND[m.kind]), a ? h('span', null, a.name) : null, m.category ? h('span', { class: 'cat-pill' }, m.category) : null, h('span', { class: 'expires' + (m.pledge && left <= 0 ? ' soon' : '') }, exp))),
     h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end;gap:2px' },
       h('span', { class: 'row-xp' }, '+' + m.xp),
       m.pledge ? null : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Descartar ' + m.title, onclick: () => act('d' + m.id, () => api.discardMission(m.id)).catch(() => {}) }, icon('cerrar'))));
@@ -1334,7 +1358,7 @@ function viewMisiones() {
   if (ui.misCat !== 'all' && ui.misCat !== '__none__' && !areaCats.includes(ui.misCat)) ui.misCat = 'all';
   const filteredArea = ui.misArea !== 'all' ? genArea : null;
   const active = S.missions.filter(m => {
-    if (m.status !== 'activa' || m.expires_on < t || !areaById(m.area_id)) return false;
+    if (m.status !== 'activa' || (m.pledge && m.expires_on < t) || !areaById(m.area_id)) return false;
     if (filteredArea && m.area_id !== filteredArea.id) return false;
     if (ui.misCat === '__none__') return !m.category;
     if (ui.misCat !== 'all') return m.category === ui.misCat;
@@ -1362,7 +1386,7 @@ function viewMisiones() {
       h('button', { type: 'button', class: 'back-btn', onclick: () => navBack('ambitos') }, '← Habilidades'),
       h('div', null,
         h('h1', { class: 'page-title' }, 'Misiones'),
-        h('p', { class: 'page-sub' }, 'Objetivos con fecha. Las diarias caducan hoy, las semanales el domingo y los retos al final del mes.')));
+        h('p', { class: 'page-sub' }, 'Las diarias se renuevan cada día, las semanales cada lunes y los retos cada mes.')));
     out.push(h('div', { class: 'tags', role: 'group', 'aria-label': 'Filtrar por habilidad' },
       h('button', { type: 'button', 'aria-pressed': ui.misArea === 'all' ? 'true' : 'false', onclick: () => { ui.misArea = 'all'; ui.misCat = 'all'; render(); } }, 'Todas'),
       S.areas.map(a => h('button', { type: 'button', 'aria-pressed': ui.misArea === a.id ? 'true' : 'false', onclick: () => { ui.misArea = a.id; ui.misCat = 'all'; render(); } }, h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }), a.name))));
@@ -1388,7 +1412,7 @@ function viewMisiones() {
   }
   const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Este mes']];
   for (const [kind, title] of groups) {
-    const list = normal.filter(m => m.kind === kind);
+    const list = normal.filter(m => m.kind === kind).sort((a, b) => Number(missionDoneInPeriod(a, t)) - Number(missionDoneInPeriod(b, t)));
     if (!list.length) continue;
     any = true;
     out.push(h('section', { class: 'sec' }, secHead(title, h('span', { class: 'mono-label' }, list.length)), h('div', { class: 'list' }, list.map(missionRow))));
@@ -1682,7 +1706,7 @@ function viewAmbitos() {
   const today = dk();
   for (const a of S.areas) {
     const x = axp(a.id), li = levelInfo(x.xp, 25);
-    const activeCount = S.missions.filter(m => m.status === 'activa' && m.expires_on >= today && m.area_id === a.id).length;
+    const activeCount = S.missions.filter(m => m.status === 'activa' && (!m.pledge || m.expires_on >= today) && m.area_id === a.id).length;
     const cardEl = h('section', {
       class: 'card area-card',
       tabindex: 0,
