@@ -1,3 +1,5 @@
+-- OBSOLETA en parte: desde 007 el mínimo diario es fijo (50) y no se puede cambiar.
+-- Los días por hábito se prueban ahora en test_022.sql.
 -- Prueba de 003_realismo.sql. Se deshace sola (termina con una excepción a propósito).
 -- Resultado esperado: ERROR «TEST_OK …».
 do $$

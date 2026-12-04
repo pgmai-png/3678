@@ -80,6 +80,7 @@ supabase db query --linked -f supabase/tests/test_001.sql   # espera ERROR «TES
 supabase db query --linked -f supabase/tests/test_003.sql
 supabase db query --linked -f supabase/tests/test_004.sql
 supabase db query --linked -f supabase/tests/test_021.sql
+supabase db query --linked -f supabase/tests/test_022.sql   # intentos de abuso: todos deben fallar
 ```
 Se deshacen solas: no dejan datos.
 
@@ -127,6 +128,16 @@ Precios en la app: 4,99 €/mes · 29,99 €/año (7 días gratis, solo la prime
 **Antes de cobrar (legal)**: los Términos deben decir precio, renovación automática, cómo cancelar y el derecho
 de desistimiento de 14 días; revísalos con tu gestor o abogado. Stripe exige también un correo de soporte y una
 política de reembolsos visibles.
+
+## Seguridad (auditoría 2026-12-04)
+
+- El navegador nunca escribe XP, Pro ni comodines: solo funciones del servidor. `subscriptions` solo la escribe el webhook.
+- Límites del plan en el servidor (`_plan_limit`): Free 4 habilidades · 5 retos · 1 liga; Pro 12 · 8 · 5.
+- `is_pro` solo responde sobre uno mismo; «anon» no puede ejecutar ninguna función de `public`.
+- Cuota de IA reservada antes de llamar (no se puede superar con peticiones en paralelo).
+- Avisos de liga calculados en el servidor; códigos de liga con freno (15 fallos/hora).
+- No se borra una cuenta con suscripción viva; la app la cancela antes.
+- Lo que no se puede proteger en una web: temas, simulador y PNG sin marca son solo visuales y viven en el navegador.
 
 ## Pendiente / ideas
 

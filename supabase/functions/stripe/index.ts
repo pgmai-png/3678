@@ -226,7 +226,11 @@ Deno.serve(async (req) => {
     }
 
     if (action === "cancel") {
-      if (sub?.subscription_id?.startsWith("sub_")) await stripeApi(`/subscriptions/${sub.subscription_id}`, "DELETE").catch(() => {});
+      // Al borrar la cuenta: se cancela en Stripe y se marca ya aquí, para que delete_account pueda seguir
+      if (sub?.subscription_id?.startsWith("sub_") && PRO_STATUSES.has(sub.status)) {
+        await stripeApi(`/subscriptions/${sub.subscription_id}`, "DELETE");
+        await admin.from("subscriptions").update({ status: "canceled", plan: "free", updated_at: new Date().toISOString() }).eq("user_id", user.id);
+      }
       return json({ ok: true });
     }
 

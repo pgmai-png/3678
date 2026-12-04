@@ -158,8 +158,11 @@ Deno.serve(async (req) => {
       const asUser = createClient(URL_, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
       const { data: { user } } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
       if (!user) return json({ error: "sin_sesion" }, 401);
-      const xpAdded = Math.max(0, Math.min(250, Math.round(Number(body.xp_added ?? 0) || 0)));
-      const justMet = Boolean(body.just_met);
+      // La XP reciente y si ha cumplido hoy salen de la BD: el cliente ya no puede inventárselas
+      const { data: facts } = await admin.rpc("league_pulse_facts", { p_actor: user.id });
+      const f = Array.isArray(facts) ? facts[0] : facts;
+      const xpAdded = Number(f?.recent_xp ?? 0);
+      const justMet = Number(f?.today_xp ?? 0) >= Number(f?.goal ?? 50) && Number(f?.today_xp ?? 0) - xpAdded < Number(f?.goal ?? 50);
       if (!xpAdded && !justMet) return json({ sent: 0 });
       const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
       const { data: rows, error } = await admin.rpc("league_alert_targets", { p_actor: user.id, p_day: today });

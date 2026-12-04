@@ -423,24 +423,25 @@ Deno.serve(async (req) => {
     if ((action === "mision" || action === "habito") && cut(body.title, 120).trim().length < 2) throw new HttpError(400, "texto_corto");
     if ((action === "misiones" || action === "mision" || action === "habitos" || action === "habito") && !String(body.area_id ?? "").trim()) throw new HttpError(400, "ambito_invalido");
 
-    // Cuota diferenciada Free (10/día) vs Pro (30/día), descontada solo tras éxito
-    const [{ data: isPro }, { data: usage }] = await Promise.all([
-      admin.rpc("is_pro", { p_uid: user.id }),
-      admin.from("ai_usage").select("n").eq("user_id", user.id).eq("day", madridToday()).maybeSingle(),
-    ]);
+    // Cuota Free/Pro reservada ANTES de llamar a la IA (atómico en la BD): varias peticiones a la vez
+    // no pueden pasarse del límite. Si la llamada falla, se devuelve la reserva con ai_refund.
+    const { data: isPro } = await admin.rpc("is_pro", { p_uid: user.id });
     const cap = isPro ? PRO_AI_CALLS : FREE_AI_CALLS;
     if (action === "informe" && !isPro) throw new HttpError(403, "solo_pro");
-    if ((usage?.n ?? 0) >= cap) throw new HttpError(429, "limite_diario_ia");
+    const { data: allowed, error: takeErr } = await admin.rpc("ai_take", { p_uid: user.id, p_max: cap });
+    if (takeErr) throw new HttpError(500, "bd_error");
+    if (!allowed) { await admin.rpc("ai_refund", { p_uid: user.id }); throw new HttpError(429, "limite_diario_ia"); }
+    const refund = () => admin.rpc("ai_refund", { p_uid: user.id }).then(() => {}, () => {});
 
     let resPayload: unknown;
+    try {
     if (action === "registro") resPayload = await registro(admin, user.id, String(body.text ?? ""), String(body.req_id ?? ""));
     else if (action === "misiones") resPayload = await misiones(admin, user.id, String(body.area_id ?? ""), String(body.category ?? ""));
     else if (action === "mision") resPayload = await mision(admin, user.id, String(body.area_id ?? ""), String(body.kind ?? "semanal"), String(body.title ?? ""), String(body.category ?? ""), !!body.pledge);
     else if (action === "habitos") resPayload = await habitos(admin, user.id, String(body.area_id ?? ""));
     else if (action === "habito") resPayload = await habito(admin, user.id, String(body.area_id ?? ""), String(body.title ?? ""));
     else resPayload = await informe(admin, user.id);
-
-    try { await admin.rpc("ai_take", { p_uid: user.id, p_max: cap }); } catch { /* no bloquea la respuesta */ }
+    } catch (e) { await refund(); throw e; }
     return json(resPayload);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.code }, e.status);

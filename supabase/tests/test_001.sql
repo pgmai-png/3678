@@ -30,8 +30,9 @@ begin
 
   m := (public.create_mission(a, 'semanal', 'Terminar el tema 6')).id;
   r := public.complete_mission(m); if (r->>'xp')::int <> 30 then raise exception 'fallo: misión xp %', r; end if;
-  begin perform public.complete_mission(m); raise exception 'fallo: misión doble';
-  exception when raise_exception then if sqlerrm <> 'mision_invalida' then raise; end if; ok := ok || ' mision'; end;
+  -- Desde 018, completar otra vez deshace la misión: no da XP dos veces
+  r := public.complete_mission(m); if (r->>'done')::boolean then raise exception 'fallo: misión doble %', r; end if;
+  r := public.complete_mission(m); ok := ok || ' mision';
 
   -- Tope diario: 40 + 30 ya dados; registros sin IA de 30 hasta chocar
   -- Cada intento en su propio bloque: un bloque con exception deshace todo lo hecho dentro

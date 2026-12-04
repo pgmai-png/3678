@@ -88,6 +88,11 @@ const ERR = {
   sin_suscripcion: 'No hay ninguna suscripción que gestionar.',
   stripe_error: 'No se ha podido conectar con el sistema de pago. Inténtalo en un rato.',
   ya_pro: 'Ya eres Pro. Para cambiar de plan, entra en «Gestionar suscripción».',
+  limite_free_ambitos: 'En Gratis puedes tener 4 habilidades. Con Pro llegas a 12.',
+  limite_free_retos: 'En Gratis puedes tener 5 retos activos. Con Pro llegas a 8.',
+  limite_free_ligas: 'En Gratis puedes estar en 1 liga. Con Pro, en varias a la vez.',
+  demasiados_intentos: 'Demasiados códigos probados. Espera una hora y vuelve a intentarlo.',
+  suscripcion_activa: 'Tienes una suscripción Pro activa. Cancélala en «Gestionar suscripción» y vuelve a intentarlo.',
   ia_sin_cuota: 'La IA gratuita está saturada ahora mismo. Prueba en un rato o registra sin IA.',
   ia_sin_configurar: 'La IA no está configurada en el servidor. Registra sin IA.',
   ia_error: 'La IA no ha respondido bien. Inténtalo otra vez.',
@@ -356,7 +361,8 @@ function remoteApi() {
     discardMission: id => rpc('discard_mission', { p_id: id }),
     ia: (action, payload) => call('/functions/v1/ia', { method: 'POST', body: { action, ...payload } }),
     createLeague: name => rpc('create_league', { p_name: name }),
-    joinLeague: code => rpc('join_league', { p_code: code }),
+    // El servidor devuelve vacío si el código no existe (así registra el intento fallido)
+    joinLeague: async code => { const l = await rpc('join_league', { p_code: code }); if (!l || !l.id) throw new AppError(ERR.codigo_invalido); return l; },
     leaveLeague: id => rpc('leave_league', { p_league: id }),
     async loadLeague(id) {
       const period = prevMonth(monthOf(dk()));
