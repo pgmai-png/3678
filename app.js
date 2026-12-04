@@ -813,10 +813,12 @@ const rankOf = l => RANKS[Math.min(l - 1, RANKS.length - 1)];
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
 const S = { loaded: false, me: null, areas: [], habits: [], missions: [], entries: [], days: {}, areaXp: {}, analysis: null, leagues: [], goals: [], nudges: [], sub: null, league: null, leagueId: store.get('p3678_league', null) };
-const ui = { tab: 'progreso', prevTab: 'progreso', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, installEvt: null, lastLoad: 0, saving: 0 };
+const ui = { tab: 'progreso', prevTab: 'progreso', busy: {}, draft: store.get('p3678_draft', ''), result: null, misArea: 'all', misCat: 'all', expandFrom: null, sheet: null, authMode: 'in', authEmail: '', authMsg: '', authErr: '', theme: store.get('p3678_theme', 'auto'), obPick: [0, 1, 6], obGoal: 40, obStep: 1, obHabits: [], obHabitsInit: false, authOpen: false, installEvt: null, lastLoad: 0, saving: 0 };
 
+// Temas Pro: variantes oscuras con otro acento. Si la suscripción termina, se vuelve a «Auto» (ver render)
+const PRO_THEMES = [['esmeralda', 'Esmeralda', '#2FD39A'], ['ambar', 'Ámbar', '#FFB547']];
 function applyTheme(mode = ui.theme) {
-  ui.theme = ['auto', 'light', 'dark'].includes(mode) ? mode : 'auto';
+  ui.theme = ['auto', 'light', 'dark', ...PRO_THEMES.map(t => t[0])].includes(mode) ? mode : 'auto';
   store.set('p3678_theme', ui.theme);
   if (ui.theme === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = ui.theme;
@@ -1877,9 +1879,12 @@ function viewProgreso() {
       ? ['Primer día. Llega a ', h('b', null, goal + ' XP'), ' hoy y tu índice sube un 1%.']
       : ['La curva del 1% diario va en ', h('b', null, pct(idealNow) + '%'), '. A tu ritmo actual, el día 365 estarías en ', h('b', null, pct(proj) + '%'), '.']),
     indexChart(ser),
-    h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día'))));
+    h('div', { class: 'hero-foot' },
+      h('div', { class: 'chart-legend' }, h('span', null, h('i'), 'Tú'), h('span', null, h('i', { class: 'd' }), '1% cada día')),
+      h('button', { type: 'button', class: 'hero-share', onclick: () => shareCard('progreso'), 'aria-label': 'Compartir mi progreso como imagen' }, icon('compartir'), 'Compartir'))));
 
   out.push(yearCard(ser));
+  out.push(informeCard(true));
   return out;
 }
 
@@ -1940,10 +1945,15 @@ function viewAjustes() {
   const themeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tema de la app' },
     [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, lbl]) =>
       h('button', { type: 'button', 'aria-pressed': ui.theme === k ? 'true' : 'false', onclick: () => { applyTheme(k); render(); } }, lbl)));
+  const proThemes = h('div', { class: 'theme-pro', role: 'group', 'aria-label': 'Temas Pro' }, PRO_THEMES.map(([k, lbl, c]) =>
+    h('button', { type: 'button', class: 'theme-sw', vars: { '--c': c }, 'aria-pressed': ui.theme === k ? 'true' : 'false',
+      onclick: () => { if (!isPro()) { openPro('tema'); return; } applyTheme(k); render(); } },
+      h('i', { 'aria-hidden': 'true' }), lbl, isPro() ? null : h('span', { class: 'pro-badge pro-lock' }, 'PRO'))));
   out.push(h('form', { class: 'card fields', onsubmit: e => { e.preventDefault(); const v = nm.value.trim(); if (v.length < 2) return toast('El nombre necesita al menos 2 letras'); act('set', async () => { await api.updateProfile(v, col, DAY_GOAL); toast('Guardado'); }).catch(() => {}); } },
     field('Nombre en la liga', nm, 'set-name'),
     h('div', null, h('span', { class: 'label' }, 'Color'), sw),
     h('div', null, h('span', { class: 'label' }, 'Aspecto'), themeSeg),
+    h('div', null, h('span', { class: 'label' }, 'Temas Pro'), proThemes),
     h('div', { class: 'notice info' }, h('b', null, 'Estándar diario fijo: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Todo el mundo necesita ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) para sumar +1% y competir en igualdad.')),
     btn('Guardar', null, { type: 'submit', busy: ui.busy.set })));
 
@@ -2415,9 +2425,9 @@ function sheetPro(sh) {
 }
 
 // ─── Informe semanal IA (Pro) ────────────────────────────────────────────────
-function informeCard() {
+function informeCard(compact) {
   const pro = isPro();
-  return h('button', { type: 'button', class: 'card perfil-settings-btn', onclick: () => pro ? openSheet({ type: 'informe' }) : openPro('informe') },
+  return h('button', { type: 'button', class: 'card perfil-settings-btn' + (compact ? ' informe-row' : ''), onclick: () => pro ? openSheet({ type: 'informe' }) : openPro('informe') },
     h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon(pro ? 'sube' : 'candado')),
     h('div', { style: 'flex:1;min-width:0;text-align:left' },
       h('div', { class: 'card-name' }, 'Informe semanal IA', pro ? null : h('span', { class: 'pro-badge pro-lock' }, 'PRO')),
@@ -2508,9 +2518,46 @@ function sheetLegal(sh) {
     btn('Entendido', closeSheet, { cls: 'block ghost' })];
 }
 
-// ─── Acceso y bienvenida ─────────────────────────────────────────────────────
+// ─── Acceso: landing de producto ─────────────────────────────────────────────
+// Lo primero que ve alguien que llega por un enlace: qué es, por qué funciona y un CTA claro.
+// En móvil el formulario se despliega al pulsar «Empezar gratis»/«Ya tengo cuenta»; en escritorio va fijo a la derecha.
+function openAuth(mode) {
+  ui.authMode = mode; ui.authOpen = true; ui.authErr = ''; ui.authMsg = '';
+  if (mode === 'up') track('landing_cta');
+  render();
+  requestAnimationFrame(() => {
+    const panel = document.getElementById('acceso'), em = document.getElementById('au-email');
+    if (panel && matchMedia('(max-width: 879px)').matches) panel.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+    if (em) em.focus({ preventScroll: true });
+  });
+}
+// Mini maquetas de producto para los bloques de valor (decorativas: el texto de la tarjeta ya lo explica)
+function lpDemoIa() {
+  return h('div', { class: 'lp-demo lp-ia', 'aria-hidden': 'true' },
+    h('div', { class: 'lp-ia-in' }, '«Corrí 5 km a ritmo suave y estiré 10 min»'),
+    h('div', { class: 'lp-ia-out' },
+      h('span', { class: 'lp-ia-tag' }, icon('carrera'), 'Cuerpo'),
+      h('span', { class: 'lp-ia-xp num' }, '+24 XP')),
+    h('div', { class: 'lp-ia-bar' }, h('i')));
+}
+function lpDemoLiga() {
+  const rows = [['Lucía', 0, '+41%'], ['Tú', 2, '+38%'], ['Marcos', 1, '+12%']];
+  return h('div', { class: 'lp-demo lp-liga', 'aria-hidden': 'true' },
+    h('div', { class: 'lp-liga-rows' }, rows.map(([n, c, v], i) => h('div', { class: 'lp-liga-row' + (n === 'Tú' ? ' me' : '') },
+      h('span', { class: 'num' }, i + 1), h('i', { vars: { '--c': PALETTE[c] } }), h('b', null, n), h('span', { class: 'num' }, v)))),
+    s('svg', { class: 'lp-wheel', viewBox: '0 0 40 40' },
+      [0, 1, 2, 3, 4, 5].map(i => s('path', { d: `M20 20L${20 + 18 * Math.cos(i * Math.PI / 3)} ${20 + 18 * Math.sin(i * Math.PI / 3)}A18 18 0 0 1 ${20 + 18 * Math.cos((i + 1) * Math.PI / 3)} ${20 + 18 * Math.sin((i + 1) * Math.PI / 3)}Z`, fill: PALETTE[i] })),
+      s('circle', { cx: 20, cy: 20, r: 4, fill: '#fff' })));
+}
+function lpDemoMapa() {
+  // Patrón fijo (no aleatorio) para que no cambie en cada repintado
+  const st = i => i > 76 ? 'fut' : [9, 23, 41, 62].includes(i) ? 'miss' : [24, 63].includes(i) ? 'frozen' : 'met';
+  return h('div', { class: 'lp-demo lp-mapa', 'aria-hidden': 'true' },
+    Array.from({ length: 84 }, (_, i) => h('i', { class: st(i) })));
+}
 function viewAuth() {
   const mode = ui.authMode;
+  const open = ui.authOpen || mode === 'reset' || !!ui.authErr || !!ui.authMsg;
   const email = h('input', { type: 'email', id: 'au-email', autocomplete: 'email', required: true, placeholder: 'tu@email.com', value: ui.authEmail, oninput: e => { ui.authEmail = e.target.value; } });
   const pass = h('input', { type: 'password', id: 'au-pass', autocomplete: mode === 'up' ? 'new-password' : 'current-password', required: mode !== 'reset', minlength: 6, placeholder: 'Mínimo 6 caracteres' });
   const showPw = h('button', { type: 'button', class: 'link', style: 'align-self:flex-end;margin-top:-6px', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; showPw.textContent = pass.type === 'password' ? 'Mostrar contraseña' : 'Ocultar contraseña'; } }, 'Mostrar contraseña');
@@ -2530,29 +2577,84 @@ function viewAuth() {
     finally { ui.busy.auth = false; }
     render();
   };
-  return [h('div', { class: 'auth split' },
-    h('div', { class: 'auth-left' },
-      h('div', { class: 'auth-mark', 'aria-label': '3678 por ciento' }, '3678', h('span', null, '%')),
-      h('p', { class: 'auth-lead' }, 'Hábitos, misiones con IA y una liga mensual con tus amigos. Cada día que cumples, tu índice sube un 1%.'),
-      yearCurves()),
-    h('div', { class: 'auth-right' },
-    h('h1', { class: 'auth-title' }, mode === 'up' ? 'Empieza tu año' : mode === 'reset' ? 'Recupera tu cuenta' : 'Vuelve a tu curva'),
-    h('form', { class: 'fields', onsubmit: submit },
-      mode !== 'reset' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Modo' },
-        h('button', { type: 'button', 'aria-pressed': mode === 'in' ? 'true' : 'false', onclick: () => { ui.authMode = 'in'; ui.authErr = ''; ui.authMsg = ''; render(); } }, 'Entrar'),
-        h('button', { type: 'button', 'aria-pressed': mode === 'up' ? 'true' : 'false', onclick: () => { ui.authMode = 'up'; ui.authErr = ''; ui.authMsg = ''; render(); } }, 'Crear cuenta')) : h('div', { class: 'sec-title' }, 'Recuperar contraseña'),
-      field('Email', email, 'au-email'),
-      mode !== 'reset' ? [field('Contraseña', pass, 'au-pass'), showPw] : null,
-      ui.authErr ? h('div', { class: 'err', role: 'alert' }, ui.authErr) : null,
-      ui.authMsg ? h('div', { class: 'notice good', role: 'status' }, ui.authMsg) : null,
-      btn(mode === 'in' ? 'Entrar' : mode === 'up' ? 'Crear cuenta' : 'Enviar enlace', null, { type: 'submit', cls: 'block', busy: ui.busy.auth }),
-      h('button', { type: 'button', class: 'link', onclick: () => { ui.authMode = mode === 'reset' ? 'in' : 'reset'; ui.authErr = ''; ui.authMsg = ''; render(); } }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')),
-    h('p', { class: 'trust' }, 'Gratis · sin anuncios · tus datos en la UE (Irlanda)'),
-    h('p', { class: 'trust legal-note' }, mode === 'up' ? 'Al crear la cuenta aceptas los ' : 'Consulta los ',
-      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'terminos' }) }, 'Términos'), ' y la ',
-      h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'privacidad' }) }, 'Privacidad'), '.')))];
+  const setMode = m => { ui.authMode = m; ui.authErr = ''; ui.authMsg = ''; render(); };
+  const feat = (cls, ic, title, text, demo) => h('article', { class: 'lp-feat ' + cls },
+    demo,
+    h('div', { class: 'lp-feat-txt' },
+      h('span', { class: 'lp-feat-ico' }, icon(ic)),
+      h('h3', null, title),
+      h('p', null, text)));
+  return [h('div', { class: 'lp' },
+    h('header', { class: 'lp-hero lp-in' },
+      h('div', { class: 'lp-brand' }, h('span', { class: 'auth-mark', 'aria-label': '3678 por ciento' }, '3678', h('span', null, '%'))),
+      h('span', { class: 'lp-badge', 'aria-label': '1,01 elevado a 365 es igual a más 3678 por ciento' },
+        h('span', { class: 'lp-badge-dot' }), h('span', null, '1,01', h('sup', null, '365'), ' = ', h('b', null, '+3.678%'))),
+      h('h1', { class: 'lp-title' }, 'Mejora un 1% cada día.', h('br'), h('span', null, 'En un año, eres otro.')),
+      h('p', { class: 'lp-lead' }, 'Hábitos, misiones puntuadas con IA y una liga mensual con tus amigos. Cada día que cumples, tu índice sube un 1%. Cada día que fallas, baja.'),
+      h('div', { class: 'lp-ctas' },
+        btn('Empezar gratis', () => openAuth('up'), { cls: 'lp-cta', ico: 'sube' }),
+        h('button', { type: 'button', class: 'lp-login', onclick: () => openAuth('in') }, 'Ya tengo cuenta')),
+      h('p', { class: 'trust lp-trust' }, 'Gratis · sin anuncios · datos en la UE')),
+    h('section', { id: 'acceso', class: 'lp-panel' + (open ? ' open' : ''), 'aria-label': 'Acceso' },
+      h('h2', { class: 'auth-title' }, mode === 'up' ? 'Empieza tu año' : mode === 'reset' ? 'Recupera tu cuenta' : 'Vuelve a tu curva'),
+      h('form', { class: 'fields', onsubmit: submit },
+        mode !== 'reset' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Modo' },
+          h('button', { type: 'button', 'aria-pressed': mode === 'up' ? 'true' : 'false', onclick: () => setMode('up') }, 'Crear cuenta'),
+          h('button', { type: 'button', 'aria-pressed': mode === 'in' ? 'true' : 'false', onclick: () => setMode('in') }, 'Entrar')) : h('div', { class: 'sec-title' }, 'Recuperar contraseña'),
+        field('Email', email, 'au-email'),
+        mode !== 'reset' ? [field('Contraseña', pass, 'au-pass'), showPw] : null,
+        ui.authErr ? h('div', { class: 'err', role: 'alert' }, ui.authErr) : null,
+        ui.authMsg ? h('div', { class: 'notice good', role: 'status' }, ui.authMsg) : null,
+        btn(mode === 'in' ? 'Entrar' : mode === 'up' ? 'Crear cuenta gratis' : 'Enviar enlace', null, { type: 'submit', cls: 'block', busy: ui.busy.auth }),
+        h('button', { type: 'button', class: 'link', onclick: () => setMode(mode === 'reset' ? 'in' : 'reset') }, mode === 'reset' ? 'Volver' : 'He olvidado la contraseña')),
+      h('p', { class: 'trust legal-note' }, mode === 'up' ? 'Al crear la cuenta aceptas los ' : 'Consulta los ',
+        h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'terminos' }) }, 'Términos'), ' y la ',
+        h('button', { type: 'button', class: 'link', onclick: () => openSheet({ type: 'legal', tab: 'privacidad' }) }, 'Privacidad'), '.')),
+    h('div', { class: 'lp-curve lp-in' }, yearCurves()),
+    h('section', { class: 'lp-feats', 'aria-label': 'Qué incluye' },
+      feat('lp-in', 'chispa', 'La IA puntúa tu esfuerzo', 'Cuenta lo que has hecho con tus palabras. La IA lo convierte en XP según el esfuerzo real, no por marcar casillas.', lpDemoIa()),
+      feat('lp-in', 'trofeo', 'Liga con Ruleta de castigos', 'Compite cada mes con hasta 8 amigos. Quien quede último gira la ruleta y cumple el castigo que votasteis.', lpDemoLiga()),
+      feat('lp-in', 'bandera', 'Tu año, día a día', 'Un mapa de 365 casillas: cumplido, fallado o salvado por un comodín. Ver la cadena crecer engancha.', lpDemoMapa())),
+    h('section', { class: 'lp-final lp-in' },
+      h('h2', null, 'Tu día 1 empieza hoy.'),
+      h('p', { class: 'muted' }, 'Tarda menos de un minuto. Sin tarjeta.'),
+      btn('Empezar gratis', () => openAuth('up'), { cls: 'lp-cta', ico: 'sube' })))];
 }
 
+// ─── Bienvenida en 3 pasos ───────────────────────────────────────────────────
+// 1) habilidades → 2) retos iniciales sugeridos (para que el día 1 no esté vacío) → 3) proyección + Pro.
+// Nada se guarda hasta el final: en cuanto existe una habilidad, la app sale de la bienvenida.
+const obHabitKey = (i, j) => i + ':' + j;
+function obSteps(n) {
+  return h('div', { class: 'ob-steps', 'aria-label': 'Paso ' + n + ' de 3' },
+    h('span', { class: 'mono-label' }, 'Paso ' + n + ' de 3'),
+    h('div', { class: 'ob-dots' }, [1, 2, 3].map(k => h('i', { class: k <= n ? 'on' : '' }))));
+}
+function obGo(step) { ui.obStep = step; render(); window.scrollTo(0, 0); }
+function finishOnboarding(withPro) {
+  return act('ob2', async () => {
+    if (!ui.obPick.length) throw new AppError('Elige al menos una habilidad.');
+    await api.updateProfile(S.me.username, S.me.color, DAY_GOAL);
+    let pos = 0, retos = 0;
+    for (const i of [...ui.obPick].sort((a, b) => a - b)) {
+      const t = TEMPLATES[i];
+      const area = await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
+      // Un reto que falle no bloquea la entrada: la habilidad ya existe y se puede añadir después
+      for (const [j, [title, xp]] of t.habits.entries()) {
+        if (!area || !area.id || !ui.obHabits.includes(obHabitKey(i, j))) continue;
+        try { await api.saveHabit({ area_id: area.id, title, xp, days: 127 }); retos++; } catch { /* sigue */ }
+      }
+    }
+    return retos;
+  }).then(retos => {
+    track('onboarding_done', { areas: ui.obPick.length, retos, pro: !!withPro });
+    ui.obStep = 1;
+    // Día 1 con retos: se abre en Hoy, donde están listos para marcar
+    pickStartTab(); render();
+    openPendingJoin();
+    if (withPro) openPro('onboarding');
+  }).catch(() => {});
+}
 function viewOnboarding() {
   if (!S.me) {
     const nm = h('input', { type: 'text', id: 'ob-name', maxlength: 20, autocomplete: 'nickname', placeholder: 'Ej.: Pablo' });
@@ -2563,19 +2665,74 @@ function viewOnboarding() {
         btn('Continuar', null, { type: 'submit', cls: 'block', busy: ui.busy.ob })),
       DEMO ? h('div', { class: 'notice info' }, 'Estás en modo demo: todo se guarda en este navegador. ', h('button', { type: 'button', class: 'link', onclick: async () => { api.seed('Alex'); await loadAll(); render(); window.scrollTo(0, 0); } }, 'Cargar un ejemplo con 4 semanas de datos')) : null)];
   }
-  return [h('div', { class: 'auth', style: 'justify-content:flex-start' },
-    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Luego podrás añadir tus propios hábitos y misiones.')),
+  const step = ui.obStep || 1;
+  const picked = [...ui.obPick].sort((a, b) => a - b);
+
+  if (step === 1) return [h('div', { class: 'auth ob' },
+    obSteps(1),
+    h('div', null, h('h1', { class: 'page-title' }, 'Elige tus habilidades'), h('p', { class: 'page-sub' }, 'Las partes de tu vida en las que quieres mejorar. Podrás cambiarlas cuando quieras.')),
     h('div', { class: 'templates', role: 'group', 'aria-label': 'Habilidades' }, TEMPLATES.map((t, i) => h('button', { type: 'button', 'aria-pressed': ui.obPick.includes(i) ? 'true' : 'false', onclick: () => { ui.obPick = ui.obPick.includes(i) ? ui.obPick.filter(x => x !== i) : [...ui.obPick, i]; render(); } }, aico(t), t.name))),
-    h('div', { class: 'notice info' }, h('b', null, 'Meta diaria: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Fija para todos: llega a ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) y tu progreso sube +1%.')),
-    btn('Empezar', () => act('ob2', async () => {
-      if (!ui.obPick.length) throw new AppError('Elige al menos una habilidad.');
-      await api.updateProfile(S.me.username, S.me.color, DAY_GOAL);
-      let pos = 0;
-      for (const i of [...ui.obPick].sort((a, b) => a - b)) {
-        const t = TEMPLATES[i];
-        await api.saveArea({ name: t.name, icon: t.icon, color: t.color, goal: '', context: '', position: pos++ });
-      }
-    }).then(() => { track('onboarding_done', { areas: ui.obPick.length }); openPendingJoin(); }).catch(() => {}), { cls: 'block', busy: ui.busy.ob2, disabled: !ui.obPick.length }))];
+    h('div', { class: 'notice info' }, h('b', null, 'Meta diaria: ' + DAY_GOAL + ' XP'), h('div', { class: 'small muted', style: 'margin-top:2px' }, 'Igual para todos: llega a ' + DAY_GOAL + ' XP al día (~1 h de esfuerzo real) y tu progreso sube +1%.')),
+    btn('Siguiente', () => {
+      // Al entrar al paso 2 por primera vez, todos los retos sugeridos vienen marcados
+      if (!ui.obHabitsInit) { ui.obHabitsInit = true; ui.obHabits = TEMPLATES.flatMap((t, i) => t.habits.map((_, j) => obHabitKey(i, j))); }
+      obGo(2);
+    }, { cls: 'block', disabled: !ui.obPick.length }))];
+
+  if (step === 2) {
+    const rows = picked.flatMap(i => TEMPLATES[i].habits.map(([title, xp], j) => ({ i, j, title, xp, t: TEMPLATES[i], key: obHabitKey(i, j) })));
+    const xpSel = rows.filter(r => ui.obHabits.includes(r.key)).reduce((a, r) => a + r.xp, 0);
+    const fill = Math.min(100, Math.round(xpSel / DAY_GOAL * 100));
+    return [h('div', { class: 'auth ob' },
+      obSteps(2),
+      h('div', null, h('h1', { class: 'page-title' }, 'Tus primeros retos'), h('p', { class: 'page-sub' }, 'Sugerencias para que tu día 1 no empiece vacío. Desmarca las que no te encajen.')),
+      h('div', { class: 'ob-retos', role: 'group', 'aria-label': 'Retos sugeridos' }, rows.map(r => {
+        const on = ui.obHabits.includes(r.key);
+        return h('button', { type: 'button', class: 'ob-reto', 'aria-pressed': on ? 'true' : 'false', onclick: () => { ui.obHabits = on ? ui.obHabits.filter(k => k !== r.key) : [...ui.obHabits, r.key]; render(); } },
+          aico(r.t),
+          h('span', { class: 'ob-reto-txt' }, h('b', null, r.title), h('span', { class: 'small faint' }, r.t.name + ' · cada día')),
+          h('span', { class: 'ob-reto-xp num' }, '+' + r.xp + ' XP'),
+          h('span', { class: 'ob-check', 'aria-hidden': 'true' }, on ? icon('check') : null));
+      })),
+      h('div', { class: 'ob-meter' },
+        h('div', { class: 'ob-meter-top' }, h('span', { class: 'mono-label' }, 'Tu día tipo'), h('b', { class: 'num' }, xpSel + ' / ' + DAY_GOAL + ' XP')),
+        h('div', { class: 'meter' }, h('i', { style: 'width:' + fill + '%' })),
+        h('span', { class: 'small faint' }, xpSel >= DAY_GOAL ? 'Con estos retos cumples tu día. Registra algo más con la IA y sumas extra.' : 'El resto lo sumas registrando lo que hagas: la IA lo puntúa.')),
+      h('div', { class: 'ob-nav' },
+        btn('Atrás', () => obGo(1), { cls: 'ghost' }),
+        btn(ui.obHabits.some(k => picked.includes(Number(k.split(':')[0]))) ? 'Siguiente' : 'Seguir sin retos', () => obGo(3))))];
+  }
+
+  // Paso 3: proyección a un año + oferta Pro honesta (la prueba es del plan anual)
+  const marks = [[30, '1 mes'], [90, '3 meses'], [180, '6 meses'], [365, '1 año']];
+  const maxV = Math.pow(1.01, 365);
+  return [h('div', { class: 'auth ob' },
+    obSteps(3),
+    h('div', null, h('h1', { class: 'page-title' }, 'Tu año si cumples'), h('p', { class: 'page-sub' }, 'Llega a ' + DAY_GOAL + ' XP cada día y tu índice crece un 1% compuesto.')),
+    h('section', { class: 'hero ob-proj' },
+      h('span', { class: 'mono-label' }, 'Proyección · 1% diario'),
+      h('div', { class: 'hero-num num' }, pct(maxV), h('small', null, '%')),
+      h('div', { class: 'ob-bars' }, marks.map(([d, lbl]) => {
+        const v = Math.pow(1.01, d);
+        return h('div', { class: 'ob-bar' },
+          h('span', { class: 'num' }, pct(v) + '%'),
+          h('i', { style: 'height:' + Math.max(6, Math.round(Math.sqrt(v / maxV) * 100)) + '%' }),
+          h('span', { class: 'mono-label' }, lbl));
+      })),
+      h('p', { class: 'hero-sub' }, picked.length + (picked.length === 1 ? ' habilidad' : ' habilidades') + ' · ' + ui.obHabits.filter(k => picked.includes(Number(k.split(':')[0]))).length + ' retos listos para hoy.')),
+    isPro() ? null : h('section', { class: 'card ob-pro' },
+      h('div', { class: 'card-head' },
+        h('span', { class: 'aico', vars: { '--c': 'var(--accent)' } }, icon('chispa')),
+        h('div', { style: 'flex:1;min-width:0' },
+          h('div', { class: 'card-name' }, PRO.trial + ' días gratis de 3678', h('span', { class: 'pro-pct' }, '%'), ' Pro'),
+          h('div', { class: 'small faint' }, 'Luego ' + eur(PRO.year) + '/año (' + eur(PRO.year / 12) + '/mes). Cancela cuando quieras.'))),
+      h('ul', { class: 'ob-pro-list' },
+        h('li', null, PRO.aiPro + ' análisis IA al día + Informe semanal'),
+        h('li', null, '+2 comodines para proteger tu racha'),
+        h('li', null, 'Temas exclusivos e insignia PRO')),
+      btn('Probar ' + PRO.trial + ' días gratis', () => finishOnboarding(true), { cls: 'block ghost', ico: 'chispa', busy: ui.busy.ob2 })),
+    btn('Empezar gratis', () => finishOnboarding(false), { cls: 'block', busy: ui.busy.ob2 }),
+    btn('Atrás', () => obGo(2), { cls: 'block ghost' }))];
 }
 
 // ─── Hojas ───────────────────────────────────────────────────────────────────
@@ -3271,6 +3428,11 @@ function render() {
     me.textContent = initial(S.me.username); me.style.setProperty('--pc', color(S.me.color));
     me.classList.toggle('on', inPerfil);
     me.setAttribute('aria-pressed', inPerfil ? 'true' : 'false');
+    const pro = isPro(), pill = document.getElementById('go-pro');
+    pill.hidden = false; pill.textContent = pro ? 'PRO' : 'Pro';
+    pill.classList.toggle('is-pro', pro);
+    pill.setAttribute('aria-label', pro ? 'Tu suscripción 3678% Pro' : 'Ver 3678% Pro');
+    if (!pro && PRO_THEMES.some(t => t[0] === ui.theme)) applyTheme('auto');
     paintNav();
     // Paso de «pendiente» a «cumplido» hoy (con independencia de qué lo haya provocado): celebración visual
     const ser0 = mySeries(), met = ser0.todayMet;
@@ -3398,6 +3560,7 @@ function openPendingJoin() {
 }
 
 document.getElementById('go-home').addEventListener('click', () => goTab('progreso'));
+document.getElementById('go-pro').addEventListener('click', () => openPro('top'));
 document.getElementById('go-me').addEventListener('click', () => ui.tab === 'ajustes' ? navBack('perfil') : goTab(ui.tab === 'perfil' ? (ui.prevTab || 'progreso') : 'perfil'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet && ui.sheet.type !== 'password') closeSheet(); });
 window.addEventListener('resize', () => placePill(true));
