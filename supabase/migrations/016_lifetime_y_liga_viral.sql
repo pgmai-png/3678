@@ -13,6 +13,7 @@ alter table public.subscriptions
   add constraint subscriptions_billing_interval_check
     check (billing_interval is null or billing_interval in ('month', 'year', 'lifetime'));
 
+drop view if exists analytics.profit_metrics;
 create or replace view analytics.profit_metrics as
 select
   (select count(*) from public.profiles) as total_users,

@@ -1355,8 +1355,6 @@ function viewHoy() {
   out.push(dayHoursChart());
 
   // Retos
-  const tday = dk();
-  const allHabits = S.habits.filter(x => areaById(x.area_id));
   const habits = allHabits.filter(x => retoUnit(x) || onDay(x.days, tday) || habitDone(x.id, tday));
   const notToday = allHabits.filter(x => !habits.includes(x));
   const doneCount = habits.filter(x => habitDone(x.id, tday)).length;
