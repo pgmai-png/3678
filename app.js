@@ -51,7 +51,7 @@ const P = {
   reloj: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   ajustes: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'
 };
-const KIND = { registro: 'Registro', habito: 'Hábito', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', reto: 'Mensual' };
+const KIND = { registro: 'Registro', habito: 'Reto', mision: 'Misión', diaria: 'Diaria', semanal: 'Semanal', mensual: 'Mensual', reto: 'Reto' };
 const AREA_ICONS = ['libro', 'pesa', 'carrera', 'moneda', 'maletin', 'codigo', 'bombilla', 'gente', 'corazon', 'pluma', 'nota', 'hoja', 'diana'];
 const TEMPLATES = [
   { name: 'Estudios', icon: 'libro', color: 0, habits: [['Estudiar 1 hora', 20]], kw: ['estudi', 'clase', 'examen', 'apuntes', 'mates', 'temario', 'curso', 'ejercicios', 'repas'] },
@@ -159,7 +159,13 @@ const daysLabel = mask => {
   if (on.length === 1) { const w = DOW_LONG[on[0]]; return 'Los ' + (w.endsWith('s') ? w : w + 's'); }
   return on.map(i => DOW[i]).join(' ');
 };
-const habitLabel = hb => hb.weekly_target ? `${hb.weekly_target}× semana` : daysLabel(hb.days);
+const retoUnit = hb => hb.freq_unit || (hb.weekly_target ? 'week' : null);
+const retoTarget = hb => retoUnit(hb) ? (hb.freq_target || hb.weekly_target || 1) : 1;
+const habitLabel = hb => {
+  const u = retoUnit(hb);
+  if (!u) return daysLabel(hb.days);
+  return `${retoTarget(hb)}× / ${{ day: 'día', week: 'semana', month: 'mes' }[u]}`;
+};
 // Mínimo diario vigente cada día: el historial de cambios manda, no el valor actual
 function goalFn(changes, fallback) {
   const list = (changes || []).map(c => ({ d: String(c.d || c.from_day), g: Number(c.g || c.goal) })).sort((a, b) => a.d.localeCompare(b.d));
@@ -326,13 +332,15 @@ function remoteApi() {
     },
     deleteArea: id => rest('/areas?id=eq.' + id, { method: 'DELETE' }),
     async saveHabit(x) {
-      const row = { area_id: x.area_id, title: x.title, days: x.days || 127, weekly_target: x.weekly_target || null };
+      const unit = x.freq_unit || null;
+      const target = unit ? (x.freq_target || 1) : null;
+      const row = { area_id: x.area_id, title: x.title, days: x.days || 127, weekly_target: unit === 'week' ? target : null, freq_unit: unit, freq_target: target };
       if (!x.id) row.xp = x.xp;
       if (x.id) return one(await rest('/habits?id=eq.' + x.id, { method: 'PATCH', body: row, headers: { Prefer: 'return=representation' } }));
       return one(await rest('/habits', { method: 'POST', body: row, headers: { Prefer: 'return=representation' } }));
     },
     archiveHabit: id => rest('/habits?id=eq.' + id, { method: 'PATCH', body: { archived: true } }),
-    toggleHabit: id => rpc('toggle_habit', { p_habit: id }),
+    toggleHabit: (id, delta = 1) => rpc('toggle_habit', { p_habit: id, p_delta: delta }),
     manualEntry: (area, text, minutes) => rpc('add_manual_entry', { p_area: area, p_text: text, p_minutes: minutes }),
     deleteEntry: id => rpc('delete_entry', { p_id: id }),
     createMission: (area, kind, title, category = '', pledge = false) => rpc('create_mission', { p_area: area, p_kind: kind, p_title: title, p_category: category || '', p_pledge: !!pledge }),
@@ -465,14 +473,29 @@ function demoApi() {
       D.habits.push({ ...x, id: uid(), archived: false, created_at: new Date().toISOString() }); save();
     },
     async archiveHabit(id) { await wait(); D.habits.find(y => y.id === id).archived = true; save(); },
-    async toggleHabit(id) {
+    async toggleHabit(id, delta = 1) {
       await wait(90);
       const hb = D.habits.find(y => y.id === id && !y.archived); if (!hb) fail('habito_invalido');
-      const e = D.entries.find(x => x.habit_id === id && x.day === today());
-      if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp }; }
-      if (!hb.weekly_target && !onDay(hb.days, today())) fail('habito_no_hoy');
+      const t = today(), u = retoUnit(hb), target = retoTarget(hb);
+      if (!u) {
+        const e = D.entries.find(x => x.habit_id === id && x.day === t);
+        if (e) { D.entries = D.entries.filter(x => x !== e); save(); return { done: false, xp: e.xp, count: 0, target: 1 }; }
+        if (!onDay(hb.days, t)) fail('habito_no_hoy');
+        const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
+        return { done: true, xp: n.xp, count: 1, target: 1 };
+      }
+      const start = u === 'day' ? t : u === 'week' ? weekStart(t) : monthStart(t);
+      const periodEntries = D.entries.filter(x => x.habit_id === id && x.day >= start);
+      if (delta < 0 || periodEntries.length >= target) {
+        const last = periodEntries[periodEntries.length - 1];
+        if (!last) return { done: false, xp: 0, count: 0, target };
+        D.entries = D.entries.filter(x => x !== last); save();
+        const cnt = periodEntries.length - 1;
+        return { done: cnt >= target, xp: last.xp, count: cnt, target };
+      }
       const n = award(hb.area_id, 'habito', hb.title, hb.xp, '', '', hb.id); save();
-      return { done: true, xp: n.xp };
+      const cnt = periodEntries.length + 1;
+      return { done: cnt >= target, xp: n.xp, count: cnt, target };
     },
     async manualEntry(area, text, minutes) {
       await wait();
@@ -799,10 +822,22 @@ const mySeries = () => {
 };
 const areaById = id => S.areas.find(a => a.id === id);
 const axp = id => (S.areaXp[id] || { xp: 0, xp7: 0 });
-const habitDone = id => S.entries.some(e => e.habit_id === id && e.day === dk());
+const retoPeriodStart = (hb, tday = dk()) => {
+  const u = retoUnit(hb);
+  return u === 'day' ? tday : u === 'week' ? weekStart(tday) : u === 'month' ? monthStart(tday) : tday;
+};
+const retoCount = (hb, tday = dk()) => {
+  const start = retoPeriodStart(hb, tday);
+  return S.entries.filter(e => e.habit_id === hb.id && e.day >= start && e.day <= tday).length;
+};
+const habitDone = (id, tday = dk()) => {
+  const hb = S.habits.find(x => x.id === id);
+  if (hb && retoUnit(hb)) return retoCount(hb, tday) >= retoTarget(hb);
+  return S.entries.some(e => e.habit_id === id && e.day === tday);
+};
 const habitWeekCount = (id, tday = dk()) => {
   const ws = weekStart(tday);
-  return new Set(S.entries.filter(e => e.habit_id === id && e.day >= ws && e.day <= tday).map(e => e.day)).size;
+  return S.entries.filter(e => e.habit_id === id && e.day >= ws && e.day <= tday).length;
 };
 
 function applyData(d) {
@@ -1192,29 +1227,33 @@ function viewHoy() {
 
   out.push(dayHoursChart());
 
-  // Hábitos
+  // Retos
   const tday = dk();
   const allHabits = S.habits.filter(x => areaById(x.area_id));
-  const habits = allHabits.filter(x => x.weekly_target || onDay(x.days, tday) || habitDone(x.id));
+  const habits = allHabits.filter(x => retoUnit(x) || onDay(x.days, tday) || habitDone(x.id, tday));
   const notToday = allHabits.filter(x => !habits.includes(x));
-  const doneCount = habits.filter(x => habitDone(x.id)).length;
+  const doneCount = habits.filter(x => habitDone(x.id, tday)).length;
   out.push(h('section', { class: 'sec' },
-    secHead(habits.length ? 'Hábitos de hoy · ' + doneCount + '/' + habits.length : 'Hábitos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
+    secHead(habits.length ? 'Retos de hoy · ' + doneCount + '/' + habits.length : 'Retos de hoy', h('button', { class: 'link', type: 'button', onclick: () => openSheet({ type: 'habit' }) }, 'Añadir')),
     habits.length ? h('div', { class: 'list' }, habits.map(hb => {
-      const a = areaById(hb.area_id), done = habitDone(hb.id);
-      const wc = hb.weekly_target ? habitWeekCount(hb.id, tday) : 0;
-      const wMet = hb.weekly_target && wc >= hb.weekly_target;
+      const a = areaById(hb.area_id), u = retoUnit(hb), target = retoTarget(hb);
+      const cnt = u ? retoCount(hb, tday) : (habitDone(hb.id, tday) ? 1 : 0);
+      const done = cnt >= target;
+      const unitLbl = u === 'day' ? 'hoy' : u === 'week' ? 'sem.' : 'mes';
       return h('div', { class: 'row' + (done ? ' done' : '') },
-        checkBtn(done, 'h' + hb.id, { '--c': color(a.color) }, { 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev) }),
+        checkBtn(done, 'h' + hb.id, { '--c': color(a.color) }, { 'aria-label': (done ? 'Desmarcar ' : 'Marcar ') + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev, 1) }),
         h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, hb.title),
           h('div', { class: 'row-meta' },
             h('span', { class: 'dot-c', vars: { '--c': color(a.color) } }),
             h('span', null, a.name),
-            hb.weekly_target
-              ? h('span', { class: 'week-pill' + (wMet ? ' met' : '') }, wc + '/' + hb.weekly_target + ' sem.' + (wMet ? ' ✓' : ''))
+            u
+              ? h('span', { class: 'week-pill' + (done ? ' met' : '') }, cnt + '/' + target + ' ' + unitLbl + (done ? ' ✓' : ''))
               : (hb.days && hb.days !== 127 ? h('span', null, daysLabel(hb.days)) : null))),
+        u && target > 1 && cnt > 0
+          ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restar 1 a ' + hb.title, disabled: ui.busy['h' + hb.id], onclick: ev => toggleHabit(hb, ev, -1) }, '−')
+          : null,
         h('span', { class: 'row-xp' }, '+' + hb.xp));
-    })) : emptyBox(allHabits.length ? 'Hoy no toca ningún hábito' : 'Sin hábitos todavía', allHabits.length ? 'Descansa o registra otra cosa que hayas hecho.' : 'Los hábitos se marcan con un toque y suman su XP cada día.', allHabits.length ? null : btn('Añadir hábito', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' })),
+    })) : emptyBox(allHabits.length ? 'Hoy no toca ningún reto' : 'Sin retos todavía', allHabits.length ? 'Descansa o registra otra cosa que hayas hecho.' : 'Crea retos por días concretos o X veces por día, semana o mes.', allHabits.length ? null : btn('Nuevo reto', () => openSheet({ type: 'habit' }), { cls: 'sm', ico: 'mas' })),
     notToday.length ? h('p', { class: 'small faint', style: 'padding:0 2px' }, 'Hoy no tocan: ' + notToday.map(x => x.title).join(' · ')) : null));
 
   // Registro libre
@@ -1409,7 +1448,7 @@ function viewMisiones() {
     any = true;
     out.push(h('section', { class: 'sec' }, secHead('Compromisos', h('span', { class: 'mono-label down' }, pledges.length + ' · −1% si falla')), h('div', { class: 'list' }, pledges.map(missionRow))));
   }
-  const groups = [['diaria', 'Para hoy'], ['semanal', 'Esta semana'], ['reto', 'Este mes']];
+  const groups = [['diaria', 'Diarias'], ['semanal', 'Semanales'], ['mensual', 'Mensuales'], ['reto', 'Retos de mes']];
   for (const [kind, title] of groups) {
     const list = normal.filter(m => m.kind === kind).sort((a, b) => Number(missionDoneInPeriod(a, t)) - Number(missionDoneInPeriod(b, t)));
     if (!list.length) continue;
@@ -1431,19 +1470,21 @@ function viewMisiones() {
   if (filteredArea) {
     const areaHabits = S.habits.filter(hb => hb.area_id === filteredArea.id);
     out.push(h('section', { class: 'sec' },
-      secHead('Hábitos', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
+      secHead('Retos', areaHabits.length ? h('span', { class: 'mono-label' }, areaHabits.length) : null),
       h('div', { class: 'card' },
         areaHabits.length
           ? h('div', { class: 'habit-list' }, areaHabits.map(hb => {
-              const wc = habitWeekCount(hb.id, t);
-              const prog = hb.weekly_target ? ` · ${wc}/${hb.weekly_target} sem.` : (wc ? ` · ${wc}/7 sem.` : '');
+              const u = retoUnit(hb), target = retoTarget(hb);
+              const cnt = u ? retoCount(hb, t) : habitWeekCount(hb.id, t);
+              const uLbl = u === 'day' ? 'hoy' : u === 'month' ? 'mes' : 'sem.';
+              const prog = u ? ` · ${cnt}/${target} ${uLbl}` : (cnt ? ` · ${cnt}/7 sem.` : '');
               return h('div', { class: 'habit-line' },
                 h('span', null, hb.title, h('span', { class: 'faint num' }, '  +' + hb.xp + ' · ' + habitLabel(hb) + prog)),
                 h('button', { type: 'button', onclick: () => openSheet({ type: 'habit', habit: hb }) }, 'Editar'));
             }))
-          : h('p', { class: 'small muted' }, 'Sin hábitos en esta habilidad todavía.'),
+          : h('p', { class: 'small muted' }, 'Sin retos en esta habilidad todavía.'),
         h('div', { class: 'actions' },
-          btn('Hábito', () => openSheet({ type: 'habit', area: filteredArea.id }), { cls: 'sm line', ico: 'mas' }),
+          btn('Reto', () => openSheet({ type: 'habit', area: filteredArea.id }), { cls: 'sm line', ico: 'mas' }),
           btn('Sugerir con IA', () => act('sug' + filteredArea.id, () => api.ia('habitos', { area_id: filteredArea.id }), { reload: false }).then(r => r && openSheet({ type: 'suggest', area: filteredArea.id, list: r.habits, added: [] })).catch(() => {}), { cls: 'sm ghost', ico: 'chispa', busy: ui.busy['sug' + filteredArea.id] })))));
   }
   return out;
@@ -2228,36 +2269,53 @@ function sheetArea(sh) {
 
 function sheetHabit(sh) {
   const x = sh.habit || {};
-  if (!S.areas.length) return [head('Nuevo hábito'), emptyBox('Crea primero una habilidad', null, btn('Crear habilidad', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
-  const st = sh.st || (sh.st = { title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id, days: x.days || 127, mode: x.weekly_target ? 'flex' : 'fixed', weekly: x.weekly_target || 3 });
-  const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Frecuencia' },
-    [['fixed', 'Días fijos'], ['flex', 'Veces / semana']].map(([k, lbl]) =>
+  if (!S.areas.length) return [head('Nuevo reto'), emptyBox('Crea primero una habilidad', null, btn('Crear habilidad', () => openSheet({ type: 'area' }), { cls: 'sm' }))];
+  const curUnit = retoUnit(x);
+  const st = sh.st || (sh.st = {
+    title: x.title || '', xp: x.xp || 15, area: x.area_id || sh.area || S.areas[0].id,
+    days: x.days || 127, mode: curUnit ? 'freq' : 'fixed',
+    unit: curUnit || 'week', target: curUnit ? retoTarget(x) : 3
+  });
+  const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tipo de frecuencia' },
+    [['fixed', 'Días concretos'], ['freq', 'X veces por…']].map(([k, lbl]) =>
       h('button', { type: 'button', 'aria-pressed': st.mode === k ? 'true' : 'false', onclick: () => { st.mode = k; renderSheet(); } }, lbl)));
   const dayPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Días de la semana' }, DOW.map((d, i) => h('button', { type: 'button', 'aria-label': DOW_LONG[i], 'aria-pressed': st.days & (1 << i) ? 'true' : 'false', onclick: () => { const nx = st.days ^ (1 << i); if (nx) { st.days = nx; renderSheet(); } } }, d)));
-  const flexPick = h('div', { class: 'days', role: 'group', 'aria-label': 'Veces por semana' }, [1, 2, 3, 4, 5, 6, 7].map(n =>
-    h('button', { type: 'button', 'aria-label': n + ' veces por semana', 'aria-pressed': st.weekly === n ? 'true' : 'false', onclick: () => { st.weekly = n; renderSheet(); } }, n + '×')));
+  const unitSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Periodo' },
+    [['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']].map(([k, lbl]) =>
+      h('button', { type: 'button', 'aria-pressed': st.unit === k ? 'true' : 'false', onclick: () => { st.unit = k; if (k === 'day' && st.target > 10) st.target = 3; if (k === 'week' && st.target > 7) st.target = 3; renderSheet(); } }, lbl)));
+  const maxN = st.unit === 'day' ? 10 : st.unit === 'week' ? 7 : 31;
+  const presets = st.unit === 'month' ? [4, 8, 12, 15, 20, 30] : [1, 2, 3, 4, 5, 6, 7].filter(n => n <= maxN);
+  const cntIn = h('input', { type: 'number', id: 'hb-cnt', min: 1, max: maxN, value: st.target, oninput: e => { const v = clamp(Math.round(Number(e.target.value) || 1), 1, maxN); st.target = v; } });
+  const freqPick = h('div', { class: 'fields', style: 'gap:8px' },
+    unitSeg,
+    h('div', { class: 'days', role: 'group', 'aria-label': 'Veces' }, presets.map(n =>
+      h('button', { type: 'button', 'aria-pressed': st.target === n ? 'true' : 'false', onclick: () => { st.target = n; renderSheet(); } }, n + '×'))),
+    field('Cantidad exacta (1–' + maxN + ')', cntIn, 'hb-cnt'));
   const tt = h('input', { type: 'text', id: 'hb-title', maxlength: 60, value: st.title, placeholder: 'Ej.: Leer 20 páginas', oninput: e => { st.title = e.target.value; } });
   const sel = h('select', { id: 'hb-area', onchange: e => { st.area = e.target.value; } }, S.areas.map(a => h('option', { value: a.id, selected: a.id === st.area ? 'selected' : null }, a.name)));
   const submitHabit = () => {
     const clean = st.title.trim();
-    if (clean.length < 2) return toast('Escribe el hábito');
+    if (clean.length < 2) return toast('Escribe el reto');
     sheetRun('hab', async () => {
       let xp = x.xp || 15;
       try {
         const res = await api.ia('habito', { area_id: st.area, title: clean });
         if (res && res.xp) xp = res.xp;
       } catch { /* si la IA falla o tarda, usa XP base sin bloquear la creación */ }
-      await api.saveHabit({ id: x.id, area_id: st.area, title: clean, xp, days: st.days, weekly_target: st.mode === 'flex' ? st.weekly : null });
+      const unit = st.mode === 'freq' ? st.unit : null;
+      const target = unit ? clamp(Math.round(Number(st.target) || 1), 1, maxN) : null;
+      await api.saveHabit({ id: x.id, area_id: st.area, title: clean, xp, days: st.days, freq_unit: unit, freq_target: target });
       return xp;
-    }, { ok: xp => (x.id ? 'Hábito guardado' : 'Hábito creado') + ' · +' + xp + ' XP' });
+    }, { ok: xp => (x.id ? 'Reto guardado' : 'Reto creado') + ' · +' + xp + ' XP' });
   };
-  return [head(x.id ? 'Editar hábito' : 'Nuevo hábito'),
+  const freqDesc = st.mode === 'freq' ? `${st.target}× por ${{ day: 'día', week: 'semana', month: 'mes' }[st.unit]}` : daysLabel(st.days);
+  return [head(x.id ? 'Editar reto' : 'Nuevo reto'),
     h('div', { class: 'fields' }, field('Qué harás', tt, 'hb-title'), field('Habilidad', sel, 'hb-area'),
-      h('div', null, h('span', { class: 'label' }, 'Frecuencia · ' + (st.mode === 'flex' ? `${st.weekly}× por semana (cualquier día)` : daysLabel(st.days))), modeSeg,
-        h('div', { style: 'margin-top:8px' }, st.mode === 'flex' ? flexPick : dayPick)),
-      h('p', { class: 'small faint' }, 'La IA asigna la XP justa de este hábito según el esfuerzo real (5–40 XP).')),
+      h('div', null, h('span', { class: 'label' }, 'Cuándo · ' + freqDesc), modeSeg,
+        h('div', { style: 'margin-top:8px' }, st.mode === 'freq' ? freqPick : dayPick)),
+      h('p', { class: 'small faint' }, 'La IA asigna la XP justa de cada vez según el esfuerzo real (5–40 XP).')),
     h('div', { class: 'actions' },
-      btn(x.id ? 'Guardar' : 'Crear hábito', submitHabit, { busy: ui.busy.hab, ico: 'chispa' }),
+      btn(x.id ? 'Guardar' : 'Crear reto', submitHabit, { busy: ui.busy.hab, ico: 'chispa' }),
       x.id ? btn('Archivar', () => sheetRun('harch', () => api.archiveHabit(x.id)), { cls: 'line', busy: ui.busy.harch }) : null)];
 }
 
@@ -2308,8 +2366,8 @@ function sheetMission(sh) {
   return [head('Nueva misión'),
     h('div', { class: 'fields' }, field('Misión', tt, 'ms-title'), field('Habilidad', sel, 'ms-area'),
       catSel ? field('Categoría (opcional)', catSel, 'ms-cat') : null,
-      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Diaria'], ['semanal', 'Semanal'], ['reto', 'Mensual']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
-        h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Semanales hasta el domingo · Mensuales hasta fin de mes. La IA asigna la XP justa (diaria 5-20 · semanal 20-50 · mensual 50-100).')),
+      h('div', null, h('span', { class: 'label' }, 'Plazo'), h('div', { class: 'seg', role: 'group', 'aria-label': 'Plazo' }, [['diaria', 'Diaria'], ['semanal', 'Semanal'], ['mensual', 'Mensual']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': st.kind === k ? 'true' : 'false', onclick: () => { st.kind = k; renderSheet(); } }, l))),
+        h('p', { class: 'small faint', style: 'margin-top:6px' }, 'Diarias cada día · Semanales cada lunes · Mensuales cada mes. La IA asigna la XP justa (diaria 5-20 · semanal 20-50 · mensual 50-100).')),
       pledgeToggle),
     btn(st.pledge ? 'Sellar compromiso' : 'Crear misión', submitMission, { cls: 'block' + (st.pledge ? ' danger-solid' : ''), busy: ui.busy.ms, ico: 'chispa' })];
 }
@@ -2583,16 +2641,16 @@ function sheetPassword() {
 }
 
 // ─── Acciones ────────────────────────────────────────────────────────────────
-async function toggleHabit(hb, ev) {
+async function toggleHabit(hb, ev, delta = 1) {
   if (ui.busy['h' + hb.id]) return;
-  // Respuesta inmediata: se pinta el cambio antes de que conteste el servidor y se revierte si falla
-  const done = habitDone(hb.id);
-  const t = dk();
+  const t = dk(), u = retoUnit(hb), target = retoTarget(hb);
+  const cnt = u ? retoCount(hb, t) : (habitDone(hb.id, t) ? 1 : 0);
+  const shouldRemove = delta < 0 || cnt >= target;
   const before = { level: levelInfo(totalXp(), 60).level, met: mySeries().todayMet };
   const snap = { entries: S.entries, day: S.days[t], areaXp: S.areaXp[hb.area_id] };
   const bumpArea = n => { const a = { ...axp(hb.area_id), area_id: hb.area_id }; a.xp = Math.max(0, a.xp + n); a.xp7 = Math.max(0, a.xp7 + n); S.areaXp[hb.area_id] = a; };
   let add = 0;
-  if (!done) {
+  if (!shouldRemove) {
     const rem = DAY_CAP - (S.days[t] || 0);
     if (rem <= 0) return toast(ERR.tope_diario);
     add = Math.min(hb.xp, rem);
@@ -2601,10 +2659,12 @@ async function toggleHabit(hb, ev) {
     bumpArea(add);
     popXp(ev, add);
   } else {
-    const prev = S.entries.find(e => e.habit_id === hb.id && e.day === t);
-    const sub = prev ? prev.xp : hb.xp;
-    S.entries = S.entries.filter(e => !(e.habit_id === hb.id && e.day === t));
-    S.days[t] = Math.max(0, (S.days[t] || 0) - sub);
+    const start = retoPeriodStart(hb, t);
+    const prev = S.entries.find(e => e.habit_id === hb.id && e.day >= start && e.day <= t);
+    if (!prev) return;
+    const sub = prev.xp;
+    S.entries = S.entries.filter(e => e !== prev);
+    S.days[prev.day] = Math.max(0, (S.days[prev.day] || 0) - sub);
     bumpArea(-sub);
   }
   haptic('tap');
@@ -2612,11 +2672,10 @@ async function toggleHabit(hb, ev) {
   render();
   try {
     await act('h' + hb.id, async () => {
-      const r = await api.toggleHabit(hb.id);
-      // El servidor manda: si ha dado otra XP (tope del día), se corrige sin esperar a la recarga
-      if (r && r.done && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
+      const r = await api.toggleHabit(hb.id, shouldRemove ? -1 : 1);
+      if (r && !shouldRemove && r.xp !== add) { S.days[t] = Math.max(0, (S.days[t] || 0) + r.xp - add); S.entries = S.entries.map(e => e.id === 'tmp' && e.habit_id === hb.id ? { ...e, xp: r.xp } : e); }
       return r;
-    }, { reload: false, before, ok: r => r && r.done ? '+' + r.xp + ' XP · ' + hb.title : null, undo: r => r && r.done ? { label: 'Deshacer', run: () => toggleHabit(hb) } : null });
+    }, { reload: false, before, ok: r => !shouldRemove && r && r.xp ? `+${r.xp} XP · ${hb.title}` + (u ? ` (${r.count}/${r.target})` : '') : null, undo: !shouldRemove ? { label: 'Deshacer', run: () => toggleHabit(hb, null, -1) } : null });
     refreshSoon();
   } catch {
     S.entries = snap.entries;

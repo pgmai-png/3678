@@ -259,13 +259,13 @@ async function misiones(db: Db, uid: string, areaId: string, category = "") {
     `ÚLTIMOS REGISTROS DEL ÁMBITO: ${JSON.stringify(recent ?? [])}\n` +
     `MISIONES ACTIVAS (no las repitas): ${JSON.stringify((active ?? []).map((m: { title: string }) => m.title))}\n\n` +
     "Propón exactamente 3 misiones concretas, medibles y realistas, adaptadas al objetivo, al contexto y al historial: " +
-    'una "diaria" (se hace hoy, XP 5-20), una "semanal" (7 días, XP 20-50) y un "reto" (30 días, más ambicioso, XP 50-100). ' +
+    'una "diaria" (cada día, XP 5-20), una "semanal" (cada semana, XP 20-50) y una "mensual" (cada mes, más ambiciosa, XP 50-100). ' +
     "Título de máximo 70 caracteres; el detalle dice en 1-2 frases cuándo se da por cumplida.\n" +
     STYLE + '\nEsquema: {"misiones":[{"tipo":"diaria","titulo":"","detalle":"","xp":0,"categoria":""}]}';
   const out = await askAI(prompt);
   const added: unknown[] = [];
   for (const m of ((Array.isArray(out.misiones) ? out.misiones : []) as Record<string, unknown>[]).slice(0, 3)) {
-    if (!m?.titulo || !["diaria", "semanal", "reto"].includes(String(m.tipo))) continue;
+    if (!m?.titulo || !["diaria", "semanal", "mensual", "reto"].includes(String(m.tipo))) continue;
     const rawCat = cut(m.categoria, 30).trim();
     const finalCat = cat || (cats.includes(rawCat) ? rawCat : "");
     const { data, error } = await db.rpc("ia_add_mission", {
@@ -280,12 +280,12 @@ async function misiones(db: Db, uid: string, areaId: string, category = "") {
 
 // Puntúa una misión creada por el usuario y la guarda con su XP justa según esfuerzo real
 async function mision(db: Db, uid: string, areaId: string, kind: string, title: string, category = "", pledge = false) {
-  if (!["diaria", "semanal", "reto"].includes(kind)) throw new HttpError(400, "tipo_invalido");
+  if (!["diaria", "semanal", "mensual", "reto"].includes(kind)) throw new HttpError(400, "tipo_invalido");
   const cleanTitle = cut(title, 120).trim();
   if (cleanTitle.length < 2) throw new HttpError(400, "texto_corto");
   const { data: area } = await db.from("areas").select("id,name,goal,context").eq("id", areaId).eq("user_id", uid).single();
   if (!area) throw new HttpError(400, "ambito_invalido");
-  const bounds: Record<string, [number, number]> = { diaria: [5, 20], semanal: [20, 50], reto: [50, 100] };
+  const bounds: Record<string, [number, number]> = { diaria: [5, 20], semanal: [20, 50], mensual: [50, 100], reto: [50, 100] };
   const [lo, hi] = bounds[kind];
   const cat = cut(category, 30).trim();
   const prompt =
