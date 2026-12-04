@@ -3065,12 +3065,17 @@ function buildYearGrid(ser, onSelect, { large = false, initialDay = null, openOn
   const cells = [], months = [];
   const readout = h('div', { class: 'day-readout', hidden: true, 'aria-live': 'polite' });
   const stepPx = large ? 19 : 13;
-  let col = 0, todayCol = 0, lastM = '';
+  let col = 0, todayCol = 0, lastM = '', lastPx = -99;
+  const minGap = large ? 32 : 26;
   for (let k = start; k <= endSun; k = addDays(k, 1)) {
     if (isoDow(k) === 1) {
       const mKey = monthOf(k);
       if (mKey !== lastM && (col === 0 || Number(k.slice(8)) <= 7)) {
-        months.push(h('span', { style: `left:${col * stepPx}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
+        const px = col * stepPx;
+        if (px - lastPx >= minGap) {
+          months.push(h('span', { style: `left:${px}px` }, MONTHS[Number(k.slice(5, 7)) - 1].slice(0, 3)));
+          lastPx = px;
+        }
         lastM = mKey;
       }
       col++;
